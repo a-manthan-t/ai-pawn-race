@@ -159,16 +159,18 @@ The shipped `ai_model.json` is a compact `version=2` one-hidden-layer
 network (84→32→1, about 54 KB) using the v4 feature set. It was warm-started
 from the previous shipped 77-feature depth-3 lineage weights mapped into the
 84-feature layout (unchanged columns copied; replacement/appended columns
-zeroed) and fine-tuned for 1,500 generations with softmax exploration
-(temperature 0.10→0.015), EMA decay 0.995, a 100,000-position replay buffer,
-cosine learning rate 0.001→0.0002, TD(λ)=0.9, AdamW, round-robin gap
-scheduling, and `win_delay_penalty=0.0`. At evaluation settings (6-ply
-search, `win_delay_penalty=0.02`, exact endgame solving, balanced 128-game
-matches covering all 64 gap pairs with both colours) it beat the exact
-previous 77-feature checkpoint 74–54 (57.8%, 95% CI [49.2, 66.0]). Model
-files accept schema `version=3` (two hidden layers) and `version=2` (one
-hidden layer), both with the current 84-feature input; other versions or
-widths are rejected on load.
+zeroed), fine-tuned for 1,500 generations, then continued for 2,000 more
+generations with softmax exploration (temperature 0.10→0.015), EMA decay
+0.995, a 100,000-position replay buffer, cosine learning rate 0.001→0.0002,
+TD(λ)=0.9, AdamW, round-robin gap scheduling, and `win_delay_penalty=0.0`.
+At evaluation settings (6-ply search, `win_delay_penalty=0.02`, exact
+endgame solving, balanced 128-game matches covering all 64 gap pairs with
+both colours) it beat the exact previous 77-feature checkpoint 74–54
+(57.8%), and the 2,000-generation continuation beat the prior 84-feature
+model 77–51 (60.2%, 95% CI [51.5, 68.2]). Model files accept schema
+`version=3` (two hidden layers) and `version=2` (one hidden layer), both
+with the current 84-feature input; other versions or widths are rejected on
+load.
 
 ```bash
 # Optional training venv (required for NumPy/Numba acceleration)
@@ -216,11 +218,11 @@ with ai.make_chooser(model) as chooser:  # 3s limit + background pondering
 
 ## Demo
 
-Open `game.html` for a browser replay of a 27-ply self-play game from the
+Open `game.html` for a browser replay of a 30-ply self-play game from the
 shipped v4-feature checkpoint using Numba-accelerated unbounded iterative
 deepening (3s/move), 2-ply gap choice, and the win-delay penalty. Black chose
-gaps `DA` (White missing `d`, Black missing `a`), and White won after `cxb5`
-on ply 27.
+gaps `DH` (White missing `d`, Black missing `h`), and Black won by promoting
+on `a1` on ply 30.
 
 ## Tests
 

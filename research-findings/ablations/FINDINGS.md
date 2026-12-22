@@ -74,6 +74,28 @@ The exact old baseline was verified to match the old 77-feature model to
 0.0 max prediction difference by folding its duplicate weights into indices
 42/43/44. `c3_features_v4` was promoted to `ai_model.json`.
 
+### Further continuation (`c4_features_v4`, 2,000 generations)
+
+Continued from `c3_features_v4` for 2,000 generations with the same recipe
+(8 threads, seed 107, checkpoint every 500): wall 194.6 s, 80,000 games,
+2,113,041 fresh examples, final loss 0.3500, last-50 0.3562, 250-gen loss
+buckets `0.3855 → 0.3821 → 0.3805 → 0.3750 → 0.3730 → 0.3594 → 0.3537 →
+0.3515`. Head-to-head at shipped settings (128 games each, vs previous
+`c3_features_v4`):
+
+| Checkpoint | Result | Win % | 95% CI |
+| --- | ---: | ---: | --- |
+| `g500` | 64–64 | 50.0% | [41.5, 58.5] |
+| `g1000` | 72–56 | 56.2% | [47.6, 64.5] |
+| `g1500` | 75–53 | 58.6% | [49.9, 66.8] |
+| `g2000` | **77–51** | **60.2%** | [51.5, 68.2] |
+
+`c4_features_v4` generation 2000 was promoted to `ai_model.json` (54,346
+bytes). Speed comparison on the same 10k-state benchmark: Numba feature
+extraction 9.93→10.04 ms/100k (+1.1%), pure-Python feature extraction
+865.6→1060.5 ms/100k (+22.5%), pure-Python full leaf 2657→2914 ms/100k
+(+9.7%); Numba full leaf 20.7 ms/100k.
+
 ### Additional continuation (`c2_replay_long`)
 
 A further 1,500 generations with the same c_replay_long recipe (seed 105,
