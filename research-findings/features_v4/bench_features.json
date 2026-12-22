@@ -1,0 +1,28 @@
+{
+  "positions_parity_checked": 500,
+  "max_abs_diff": {
+    "base_features_stored_vs_ai_position_features": 0.0,
+    "candidate_numba_vs_python": 0.0,
+    "combined_direct_vs_python": 0.0
+  },
+  "extraction_ms_per_100k": {
+    "numba_base_77": 13.66,
+    "numba_combined_101_with_extra_24": 34.25,
+    "numba_extra_overhead_pct": 150.8,
+    "numba_top3_replacing_duplicates_77": 21.4,
+    "numba_top3_extra_overhead_pct": 56.7,
+    "pure_python_base_77": 826.3,
+    "pure_python_top3_replace_77": 1134.4,
+    "pure_python_top3_extra_overhead_pct": 37.3,
+    "pure_python_base_plus_candidates_24": 1814.7,
+    "pure_python_extra_overhead_pct": 119.6
+  },
+  "numba_full_leaf_ms_per_100k": {
+    "base_77_to_32_to_1": 84.49,
+    "top3_replace_77_to_32_to_1": 89.21,
+    "top3_extra_overhead_pct": 5.6,
+    "combined_101_to_32_to_1": 117.07,
+    "extra_overhead_pct": 38.6
+  },
+  "note": "Numba benchmark single-threaded, script-local compiled kernels; pure Python uses ai.position_features + candidates.candidate_features; the combined Numba kernel recomputes base and candidate loops separately (upper bound; integration can share work)."
+}

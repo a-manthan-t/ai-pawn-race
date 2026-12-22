@@ -51,6 +51,7 @@ DEFAULT_TRAIN_SEARCH_DEPTH = 1
 # distance to promotion is at most 14 * 6 = 84 plies, so no legal game can
 # exceed 84 plies. 128 leaves headroom for allocation.
 MAX_GAME_PLIES = 128
+FEATURE_DIM = ai.FEATURE_DIM
 
 
 def _validate_positive_int(value: object, name: str) -> int:
@@ -215,6 +216,7 @@ if _HAS_NUMBA:
     _RANK_2 = _U64(pr.RANK_2)
     _RANK_7 = _U64(pr.RANK_7)
     _RANK_8 = _U64(pr.RANK_8)
+    _RANK_3 = _U64(0xFF << 16)
     _FILE_A = _U64(pr.FILE_A)
     _U64_0 = _U64(0)
     _U64_1 = _U64(1)
@@ -232,7 +234,7 @@ if _HAS_NUMBA:
             (7 - (i // 4)) * 4 + (i % 4)
             for i in range(32)
         ]
-        + list(range(32, 77)),
+        + list(range(32, FEATURE_DIM)),
         dtype=np.int64,
     )
     _PASSED_AHEAD_NP = np.array(
@@ -341,7 +343,7 @@ if _HAS_NUMBA:
         opp_files = _U64(0)
         own_stacked = 0
         opp_stacked = 0
-        for idx in range(77):
+        for idx in range(FEATURE_DIM):
             feats[idx] = 0.0
         idx = 0
         file_bit = _U64(1)
@@ -395,6 +397,20 @@ if _HAS_NUMBA:
         opp_race_min = 8
         own_passed_min = 8
         opp_passed_min = 8
+        own_max2 = 0
+        opp_max2 = 0
+        own_passed_clean = 0
+        opp_passed_clean = 0
+        own_best_attacked = 0
+        opp_best_attacked = 0
+        own_attacks = ((us & _NOT_FILE_H) << _U64(9)) | (
+            (us & _NOT_FILE_A) << _U64(7)
+        )
+        opp_attacks = ((them & _NOT_FILE_A) >> _U64(9)) | (
+            (them & _NOT_FILE_H) >> _U64(7)
+        )
+        own_attacked = us & opp_attacks
+        opp_attacked = them & own_attacks
 
         bits = us
         while bits:
@@ -404,10 +420,15 @@ if _HAS_NUMBA:
             progress = _OWN_PROGRESS_NP[square]
             own_progress += progress
             if progress > own_max:
+                own_max2 = own_max
                 own_max = progress
+            elif progress > own_max2:
+                own_max2 = progress
             passed = (them & _PASSED_AHEAD_NP[square]) == 0
             if passed:
                 own_passed += 1
+            if (bit & own_attacked) != _U64(0) and progress > own_best_attacked:
+                own_best_attacked = progress
             if not (occupied & _ABOVE_SAME_NP[square]):
                 rank = square >> 3
                 distance = 7 - rank
@@ -415,8 +436,10 @@ if _HAS_NUMBA:
                     distance -= 1
                 if distance < own_race_min:
                     own_race_min = distance
-                if passed and distance < own_passed_min:
-                    own_passed_min = distance
+                if passed:
+                    own_passed_clean += 1
+                    if distance < own_passed_min:
+                        own_passed_min = distance
 
         bits = them
         while bits:
@@ -426,10 +449,15 @@ if _HAS_NUMBA:
             progress = _OPP_PROGRESS_NP[square]
             opp_progress += progress
             if progress > opp_max:
+                opp_max2 = opp_max
                 opp_max = progress
+            elif progress > opp_max2:
+                opp_max2 = progress
             passed = (us & _PASSED_BEHIND_NP[square]) == 0
             if passed:
                 opp_passed += 1
+            if (bit & opp_attacked) != _U64(0) and progress > opp_best_attacked:
+                opp_best_attacked = progress
             if not (occupied & _BELOW_SAME_NP[square]):
                 rank = square >> 3
                 distance = rank
@@ -437,20 +465,16 @@ if _HAS_NUMBA:
                     distance -= 1
                 if distance < opp_race_min:
                     opp_race_min = distance
-                if passed and distance < opp_passed_min:
-                    opp_passed_min = distance
+                if passed:
+                    opp_passed_clean += 1
+                    if distance < opp_passed_min:
+                        opp_passed_min = distance
 
         occ_down = occupied >> _U64(8)
         occ_up = (occupied << _U64(8)) & _FULL
         occ_down2 = occupied >> _U64(16)
         occ_up2 = (occupied << _U64(16)) & _FULL
 
-        own_attacks = ((us & _NOT_FILE_H) << _U64(9)) | (
-            (us & _NOT_FILE_A) << _U64(7)
-        )
-        opp_attacks = ((them & _NOT_FILE_A) >> _U64(9)) | (
-            (them & _NOT_FILE_H) >> _U64(7)
-        )
         own_capturable = own_attacks & them
         opp_capturable = opp_attacks & us
         own_adv = us & ~occ_down
@@ -493,6 +517,26 @@ if _HAS_NUMBA:
             if (own_passed_min <= opp_passed_min and own_passed_min < 8)
             else 0.0
         )
+        own_clear_race_wins = (
+            1.0
+            if (own_race_min <= opp_race_min and own_race_min < 8)
+            else 0.0
+        )
+        opp_capture_sources = (
+            ((us & _NOT_FILE_A) << _U64(7))
+            | ((us & _NOT_FILE_H) << _U64(9))
+        ) & _FULL
+        opp_immobile = _popcount64(
+            (them & occ_up) & ~opp_capture_sources
+        )
+        own_unstoppable = (
+            1.0 if _unstoppable_win_plies_nb(us, them) > 0 else 0.0
+        )
+        opp_unstoppable = (
+            1.0
+            if _unstoppable_win_plies_nb(_flip64(them), _flip64(us)) > 0
+            else 0.0
+        )
 
         feats[32] = own_count * _INV_7
         feats[33] = opp_count * _INV_7
@@ -519,13 +563,9 @@ if _HAS_NUMBA:
         feats[50] = _popcount64(them & occ_up) * _INV_7
         feats[51] = own_adv_c * _INV_7
         feats[52] = opp_adv_c * _INV_7
-        feats[53] = (
-            _popcount64(us & _RANK_7 & ~occ_down) * _INV_7
-        )
-        feats[54] = (
-            _popcount64(them & _RANK_2 & ~occ_up) * _INV_7
-        )
-        feats[55] = ep_flag
+        feats[53] = own_unstoppable
+        feats[54] = opp_unstoppable
+        feats[55] = own_best_attacked * _INV_6
         feats[56] = own_race
         feats[57] = opp_race
         feats[58] = (
@@ -553,6 +593,13 @@ if _HAS_NUMBA:
         feats[74] = opp_stacked * _INV_8
         feats[75] = own_isolated * _INV_8
         feats[76] = opp_isolated * _INV_8
+        feats[77] = own_max2 * _INV_6
+        feats[78] = opp_max2 * _INV_6
+        feats[79] = _popcount64(them & _RANK_3) * _INV_7
+        feats[80] = own_clear_race_wins
+        feats[81] = own_passed_clean * _INV_7
+        feats[82] = opp_immobile * _INV_7
+        feats[83] = opp_best_attacked * _INV_6
 
     @njit(fastmath=True, cache=True)
     def _mlp_predict_buf_nb(
@@ -1116,7 +1163,7 @@ if _HAS_NUMBA:
     ):
         stack_depth = depth + 2 if depth > 0 else 2
         moves_stack = np.empty((stack_depth, 64, 3), dtype=np.uint64)
-        scratch_feats = np.empty(77, dtype=np.float64)
+        scratch_feats = np.empty(FEATURE_DIM, dtype=np.float64)
         scratch_h1 = np.empty(W_h.shape[0], dtype=np.float64)
         return _search_fast_nb(
             us, them, ep, depth, alpha, beta, discount,
@@ -1155,7 +1202,7 @@ if _HAS_NUMBA:
             return 1.0
         stack_depth = search_depth + 2 if search_depth > 0 else 2
         moves_stack = np.empty((stack_depth, 64, 3), dtype=np.uint64)
-        scratch_feats = np.empty(77, dtype=np.float64)
+        scratch_feats = np.empty(FEATURE_DIM, dtype=np.float64)
         scratch_h1 = np.empty(W_h.shape[0], dtype=np.float64)
         opponent = _search_fast_nb(
             c_us,
@@ -1230,7 +1277,7 @@ if _HAS_NUMBA:
         best_idx = np.empty(64, dtype=np.int64)
         move_scores = np.empty(64, dtype=np.float64)
         state_values = np.empty(max_plies, dtype=np.float64)
-        tmp_feats = np.empty(77, dtype=np.float64)
+        tmp_feats = np.empty(FEATURE_DIM, dtype=np.float64)
         scratch_h1 = np.empty(W_h.shape[0], dtype=np.float64)
         stack_depth = search_depth + 2 if search_depth > 1 else 2
         moves_stack = np.empty((stack_depth, 64, 3), dtype=np.uint64)
@@ -1781,7 +1828,8 @@ if _HAS_NUMBA:
 
     def _fast_model_ok(model: ai.ValueNetwork) -> bool:
         return (
-            model.input_dim == ai.FEATURE_DIM
+            isinstance(model, ai.ValueNetwork)
+            and model.input_dim == ai.FEATURE_DIM
             and ai.packed_inference_ok(model)
             and ai.choose_move is _DEFAULT_CHOOSE_MOVE
             and ai.position_features is _DEFAULT_POSITION_FEATURES
@@ -2028,6 +2076,7 @@ def self_play_game(
             epsilon=epsilon,
             search_depth=search_depth,
             win_delay_penalty=win_delay_penalty,
+            time_limit=None,
         )
         played.append(move)
         if move[1] & pr.RANK_8:

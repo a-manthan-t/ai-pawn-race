@@ -1,0 +1,1935 @@
+{
+  "n_positions": 211897,
+  "n_games": 8192,
+  "meta": [
+    3.0,
+    21.0,
+    8192.0,
+    0.15,
+    0.0
+  ],
+  "duplicate_pairs_max_abs_diff": {
+    "42==53": 0.0,
+    "43==54": 0.0,
+    "44==55": 0.0
+  },
+  "base_zero_variance_features": [],
+  "base_constant_features": [],
+  "base_low_variance": [
+    {
+      "idx": 42,
+      "name": "own_rank7_count",
+      "var": 0.00261,
+      "mean": 0.0198,
+      "max": 0.4286
+    },
+    {
+      "idx": 53,
+      "name": "own_promo_ready",
+      "var": 0.00261,
+      "mean": 0.0198,
+      "max": 0.4286
+    },
+    {
+      "idx": 43,
+      "name": "opp_rank2_count",
+      "var": 0.002834,
+      "mean": 0.022,
+      "max": 0.4286
+    },
+    {
+      "idx": 54,
+      "name": "opp_promo_ready",
+      "var": 0.002834,
+      "mean": 0.022,
+      "max": 0.4286
+    },
+    {
+      "idx": 58,
+      "name": "own_trade_capturable",
+      "var": 0.00294,
+      "mean": 0.019,
+      "max": 0.5714
+    },
+    {
+      "idx": 59,
+      "name": "opp_trade_capturable",
+      "var": 0.002997,
+      "mean": 0.0202,
+      "max": 0.5714
+    },
+    {
+      "idx": 73,
+      "name": "own_stacked",
+      "var": 0.00348,
+      "mean": 0.0289,
+      "max": 0.375
+    },
+    {
+      "idx": 74,
+      "name": "opp_stacked",
+      "var": 0.003913,
+      "mean": 0.0334,
+      "max": 0.375
+    },
+    {
+      "idx": 37,
+      "name": "progress_diff",
+      "var": 0.004315,
+      "mean": -0.0181,
+      "max": 0.3571
+    },
+    {
+      "idx": 48,
+      "name": "own_hanging_enemy",
+      "var": 0.008905,
+      "mean": 0.0544,
+      "max": 0.8571
+    },
+    {
+      "idx": 36,
+      "name": "opp_progress_sum",
+      "var": 0.009028,
+      "mean": 0.1859,
+      "max": 0.5238
+    },
+    {
+      "idx": 47,
+      "name": "opp_hanging_own",
+      "var": 0.009239,
+      "mean": 0.0574,
+      "max": 0.8571
+    },
+    {
+      "idx": 35,
+      "name": "own_progress_sum",
+      "var": 0.009408,
+      "mean": 0.1677,
+      "max": 0.5238
+    },
+    {
+      "idx": 45,
+      "name": "own_capturable",
+      "var": 0.011687,
+      "mean": 0.0746,
+      "max": 0.8571
+    },
+    {
+      "idx": 76,
+      "name": "opp_isolated",
+      "var": 0.012205,
+      "mean": 0.093,
+      "max": 0.5
+    },
+    {
+      "idx": 75,
+      "name": "own_isolated",
+      "var": 0.012234,
+      "mean": 0.0933,
+      "max": 0.5
+    },
+    {
+      "idx": 46,
+      "name": "opp_capturable",
+      "var": 0.012312,
+      "mean": 0.0764,
+      "max": 0.8571
+    },
+    {
+      "idx": 60,
+      "name": "own_defended",
+      "var": 0.016449,
+      "mean": 0.1105,
+      "max": 0.7143
+    },
+    {
+      "idx": 61,
+      "name": "opp_defended",
+      "var": 0.017108,
+      "mean": 0.1206,
+      "max": 0.7143
+    },
+    {
+      "idx": 40,
+      "name": "own_passed",
+      "var": 0.017203,
+      "mean": 0.0707,
+      "max": 1.0
+    }
+  ],
+  "candidate_stats": [
+    {
+      "idx": 77,
+      "name": "own_second_max",
+      "mean": 0.3119,
+      "var": 0.031894,
+      "max": 0.8333,
+      "nonzero_frac": 0.8214
+    },
+    {
+      "idx": 78,
+      "name": "opp_second_max",
+      "mean": 0.3383,
+      "var": 0.028576,
+      "max": 0.8333,
+      "nonzero_frac": 0.87
+    },
+    {
+      "idx": 79,
+      "name": "own_two_away",
+      "mean": 0.0201,
+      "var": 0.002986,
+      "max": 0.5714,
+      "nonzero_frac": 0.1286
+    },
+    {
+      "idx": 80,
+      "name": "opp_two_away",
+      "mean": 0.0256,
+      "var": 0.003754,
+      "max": 0.5714,
+      "nonzero_frac": 0.1617
+    },
+    {
+      "idx": 81,
+      "name": "own_headon_locks",
+      "mean": 0.181,
+      "var": 0.027269,
+      "max": 0.8571,
+      "nonzero_frac": 0.6769
+    },
+    {
+      "idx": 82,
+      "name": "opp_headon_locks",
+      "mean": 0.181,
+      "var": 0.027269,
+      "max": 0.8571,
+      "nonzero_frac": 0.6769
+    },
+    {
+      "idx": 83,
+      "name": "own_blocked_by_own",
+      "mean": 0.0084,
+      "var": 0.001207,
+      "max": 0.4286,
+      "nonzero_frac": 0.0571
+    },
+    {
+      "idx": 84,
+      "name": "opp_blocked_by_own",
+      "mean": 0.0104,
+      "var": 0.001482,
+      "max": 0.4286,
+      "nonzero_frac": 0.0707
+    },
+    {
+      "idx": 85,
+      "name": "own_immobile",
+      "mean": 0.1642,
+      "var": 0.024909,
+      "max": 0.8571,
+      "nonzero_frac": 0.6462
+    },
+    {
+      "idx": 86,
+      "name": "opp_immobile",
+      "mean": 0.1721,
+      "var": 0.026316,
+      "max": 0.8571,
+      "nonzero_frac": 0.6592
+    },
+    {
+      "idx": 87,
+      "name": "own_passed_supported",
+      "mean": 0.0089,
+      "var": 0.001431,
+      "max": 0.5714,
+      "nonzero_frac": 0.0571
+    },
+    {
+      "idx": 88,
+      "name": "opp_passed_supported",
+      "mean": 0.0094,
+      "var": 0.001508,
+      "max": 0.5714,
+      "nonzero_frac": 0.06
+    },
+    {
+      "idx": 89,
+      "name": "own_passed_progress_sum",
+      "mean": 0.0404,
+      "var": 0.005433,
+      "max": 0.5,
+      "nonzero_frac": 0.2913
+    },
+    {
+      "idx": 90,
+      "name": "opp_passed_progress_sum",
+      "mean": 0.0433,
+      "var": 0.005738,
+      "max": 0.5,
+      "nonzero_frac": 0.3084
+    },
+    {
+      "idx": 91,
+      "name": "own_passed_clean",
+      "mean": 0.0622,
+      "var": 0.012753,
+      "max": 0.8571,
+      "nonzero_frac": 0.2927
+    },
+    {
+      "idx": 92,
+      "name": "opp_passed_clean",
+      "mean": 0.0654,
+      "var": 0.013042,
+      "max": 0.8571,
+      "nonzero_frac": 0.3098
+    },
+    {
+      "idx": 93,
+      "name": "own_best_attacked_progress",
+      "mean": 0.1287,
+      "var": 0.034338,
+      "max": 0.6667,
+      "nonzero_frac": 0.363
+    },
+    {
+      "idx": 94,
+      "name": "opp_best_attacked_progress",
+      "mean": 0.1456,
+      "var": 0.041545,
+      "max": 0.6667,
+      "nonzero_frac": 0.3805
+    },
+    {
+      "idx": 95,
+      "name": "own_clear_race_wins",
+      "mean": 0.5498,
+      "var": 0.247515,
+      "max": 1.0,
+      "nonzero_frac": 0.5498
+    },
+    {
+      "idx": 96,
+      "name": "own_unstoppable",
+      "mean": 0.2002,
+      "var": 0.160104,
+      "max": 1.0,
+      "nonzero_frac": 0.2002
+    },
+    {
+      "idx": 97,
+      "name": "opp_unstoppable",
+      "mean": 0.2161,
+      "var": 0.169393,
+      "max": 1.0,
+      "nonzero_frac": 0.2161
+    },
+    {
+      "idx": 98,
+      "name": "ep_moves",
+      "mean": 0.0125,
+      "var": 0.006628,
+      "max": 1.0,
+      "nonzero_frac": 0.024
+    },
+    {
+      "idx": 99,
+      "name": "own_adjacent_pairs",
+      "mean": 0.5433,
+      "var": 0.0517,
+      "max": 0.8571,
+      "nonzero_frac": 0.9743
+    },
+    {
+      "idx": 100,
+      "name": "opp_adjacent_pairs",
+      "mean": 0.5459,
+      "var": 0.051325,
+      "max": 0.8571,
+      "nonzero_frac": 0.9748
+    }
+  ],
+  "model_metrics": {
+    "logloss": 0.64801,
+    "brier": 0.16104,
+    "accuracy@0.5": 0.7525,
+    "mean_pred": 0.5174,
+    "mean_y": 0.5102
+  },
+  "calibration": [
+    {
+      "bin": "0.0-0.1",
+      "n": 50711,
+      "pred": 0.0087,
+      "outcome": 0.0758
+    },
+    {
+      "bin": "0.1-0.2",
+      "n": 7367,
+      "pred": 0.1526,
+      "outcome": 0.2849
+    },
+    {
+      "bin": "0.2-0.3",
+      "n": 9619,
+      "pred": 0.2529,
+      "outcome": 0.3602
+    },
+    {
+      "bin": "0.3-0.4",
+      "n": 14568,
+      "pred": 0.352,
+      "outcome": 0.446
+    },
+    {
+      "bin": "0.4-0.5",
+      "n": 17306,
+      "pred": 0.4518,
+      "outcome": 0.4742
+    },
+    {
+      "bin": "0.5-0.6",
+      "n": 18993,
+      "pred": 0.5508,
+      "outcome": 0.5248
+    },
+    {
+      "bin": "0.6-0.7",
+      "n": 18494,
+      "pred": 0.6491,
+      "outcome": 0.5488
+    },
+    {
+      "bin": "0.7-0.8",
+      "n": 11254,
+      "pred": 0.7456,
+      "outcome": 0.6439
+    },
+    {
+      "bin": "0.8-0.9",
+      "n": 8097,
+      "pred": 0.8478,
+      "outcome": 0.6967
+    },
+    {
+      "bin": "0.9-1.0",
+      "n": 55488,
+      "pred": 0.9905,
+      "outcome": 0.9191
+    }
+  ],
+  "permutation_importance": {
+    "baseline_logloss": 0.64801,
+    "top": [
+      {
+        "idx": 67,
+        "name": "own_wins_race_flag",
+        "delta_nll": 0.05018,
+        "mean": 0.2174
+      },
+      {
+        "idx": 42,
+        "name": "own_rank7_count",
+        "delta_nll": 0.04702,
+        "mean": 0.0198
+      },
+      {
+        "idx": 53,
+        "name": "own_promo_ready",
+        "delta_nll": 0.04604,
+        "mean": 0.0198
+      },
+      {
+        "idx": 70,
+        "name": "passed_min_diff",
+        "delta_nll": 0.0404,
+        "mean": -0.0176
+      },
+      {
+        "idx": 43,
+        "name": "opp_rank2_count",
+        "delta_nll": 0.03656,
+        "mean": 0.022
+      },
+      {
+        "idx": 63,
+        "name": "opp_double",
+        "delta_nll": 0.03563,
+        "mean": 0.3712
+      },
+      {
+        "idx": 54,
+        "name": "opp_promo_ready",
+        "delta_nll": 0.0354,
+        "mean": 0.022
+      },
+      {
+        "idx": 48,
+        "name": "own_hanging_enemy",
+        "delta_nll": 0.03154,
+        "mean": 0.0544
+      },
+      {
+        "idx": 69,
+        "name": "opp_passed_min",
+        "delta_nll": 0.01762,
+        "mean": 0.8711
+      },
+      {
+        "idx": 59,
+        "name": "opp_trade_capturable",
+        "delta_nll": 0.01753,
+        "mean": 0.0202
+      },
+      {
+        "idx": 40,
+        "name": "own_passed",
+        "delta_nll": 0.01638,
+        "mean": 0.0707
+      },
+      {
+        "idx": 62,
+        "name": "own_double",
+        "delta_nll": 0.01442,
+        "mean": 0.4036
+      },
+      {
+        "idx": 46,
+        "name": "opp_capturable",
+        "delta_nll": 0.01388,
+        "mean": 0.0764
+      },
+      {
+        "idx": 27,
+        "name": "g_opp_max_prog",
+        "delta_nll": 0.01298,
+        "mean": 0.1547
+      },
+      {
+        "idx": 7,
+        "name": "b_opp_max_prog",
+        "delta_nll": 0.01085,
+        "mean": 0.1659
+      },
+      {
+        "idx": 68,
+        "name": "own_passed_min",
+        "delta_nll": 0.01058,
+        "mean": 0.8887
+      },
+      {
+        "idx": 34,
+        "name": "material_diff",
+        "delta_nll": 0.00889,
+        "mean": -0.0082
+      },
+      {
+        "idx": 60,
+        "name": "own_defended",
+        "delta_nll": 0.00864,
+        "mean": 0.1105
+      },
+      {
+        "idx": 6,
+        "name": "b_own_max_prog",
+        "delta_nll": 0.00845,
+        "mean": 0.15
+      },
+      {
+        "idx": 26,
+        "name": "g_own_max_prog",
+        "delta_nll": 0.00747,
+        "mean": 0.1399
+      },
+      {
+        "idx": 61,
+        "name": "opp_defended",
+        "delta_nll": 0.00669,
+        "mean": 0.1206
+      },
+      {
+        "idx": 57,
+        "name": "opp_race",
+        "delta_nll": 0.0049,
+        "mean": 0.4998
+      },
+      {
+        "idx": 58,
+        "name": "own_trade_capturable",
+        "delta_nll": 0.00479,
+        "mean": 0.019
+      },
+      {
+        "idx": 71,
+        "name": "own_mobility",
+        "delta_nll": 0.00475,
+        "mean": 0.5547
+      },
+      {
+        "idx": 10,
+        "name": "c_own_max_prog",
+        "delta_nll": 0.00424,
+        "mean": 0.1466
+      }
+    ],
+    "bottom_zero_or_negative": [
+      {
+        "idx": 30,
+        "name": "h_own_max_prog",
+        "delta_nll": 0.000259,
+        "mean": 0.1422
+      },
+      {
+        "idx": 13,
+        "name": "d_opp_present",
+        "delta_nll": 0.000202,
+        "mean": 0.7688
+      },
+      {
+        "idx": 55,
+        "name": "ep_flag_55",
+        "delta_nll": 0.00017,
+        "mean": 0.024
+      },
+      {
+        "idx": 73,
+        "name": "own_stacked",
+        "delta_nll": 0.000158,
+        "mean": 0.0289
+      },
+      {
+        "idx": 44,
+        "name": "ep_flag_44",
+        "delta_nll": 0.000144,
+        "mean": 0.024
+      },
+      {
+        "idx": 56,
+        "name": "own_race",
+        "delta_nll": 0.000124,
+        "mean": 0.473
+      },
+      {
+        "idx": 20,
+        "name": "f_own_present",
+        "delta_nll": 8.8e-05,
+        "mean": 0.7134
+      },
+      {
+        "idx": 33,
+        "name": "opp_count",
+        "delta_nll": 2.6e-05,
+        "mean": 0.8981
+      },
+      {
+        "idx": 5,
+        "name": "b_opp_present",
+        "delta_nll": -3.2e-05,
+        "mean": 0.7653
+      },
+      {
+        "idx": 38,
+        "name": "own_max",
+        "delta_nll": -0.000128,
+        "mean": 0.4598
+      },
+      {
+        "idx": 21,
+        "name": "f_opp_present",
+        "delta_nll": -0.000167,
+        "mean": 0.7182
+      },
+      {
+        "idx": 72,
+        "name": "opp_mobility",
+        "delta_nll": -0.000439,
+        "mean": 0.5408
+      },
+      {
+        "idx": 36,
+        "name": "opp_progress_sum",
+        "delta_nll": -0.000817,
+        "mean": 0.1859
+      },
+      {
+        "idx": 64,
+        "name": "own_race_min",
+        "delta_nll": -0.002366,
+        "mean": 0.5403
+      },
+      {
+        "idx": 37,
+        "name": "progress_diff",
+        "delta_nll": -0.004191,
+        "mean": -0.0181
+      }
+    ]
+  },
+  "attribution": {
+    "top_abs_contrib": [
+      {
+        "idx": 69,
+        "name": "opp_passed_min",
+        "mean_abs_contrib": 0.646946
+      },
+      {
+        "idx": 68,
+        "name": "own_passed_min",
+        "mean_abs_contrib": 0.570901
+      },
+      {
+        "idx": 64,
+        "name": "own_race_min",
+        "mean_abs_contrib": 0.570869
+      },
+      {
+        "idx": 63,
+        "name": "opp_double",
+        "mean_abs_contrib": 0.516424
+      },
+      {
+        "idx": 65,
+        "name": "opp_race_min",
+        "mean_abs_contrib": 0.467702
+      },
+      {
+        "idx": 66,
+        "name": "race_min_diff",
+        "mean_abs_contrib": 0.465933
+      },
+      {
+        "idx": 71,
+        "name": "own_mobility",
+        "mean_abs_contrib": 0.429167
+      },
+      {
+        "idx": 62,
+        "name": "own_double",
+        "mean_abs_contrib": 0.418134
+      },
+      {
+        "idx": 56,
+        "name": "own_race",
+        "mean_abs_contrib": 0.385847
+      },
+      {
+        "idx": 38,
+        "name": "own_max",
+        "mean_abs_contrib": 0.369529
+      },
+      {
+        "idx": 57,
+        "name": "opp_race",
+        "mean_abs_contrib": 0.324286
+      },
+      {
+        "idx": 70,
+        "name": "passed_min_diff",
+        "mean_abs_contrib": 0.301724
+      },
+      {
+        "idx": 37,
+        "name": "progress_diff",
+        "mean_abs_contrib": 0.288468
+      },
+      {
+        "idx": 61,
+        "name": "opp_defended",
+        "mean_abs_contrib": 0.278084
+      },
+      {
+        "idx": 43,
+        "name": "opp_rank2_count",
+        "mean_abs_contrib": 0.270019
+      },
+      {
+        "idx": 54,
+        "name": "opp_promo_ready",
+        "mean_abs_contrib": 0.268272
+      },
+      {
+        "idx": 67,
+        "name": "own_wins_race_flag",
+        "mean_abs_contrib": 0.260594
+      },
+      {
+        "idx": 51,
+        "name": "own_advanceable",
+        "mean_abs_contrib": 0.258112
+      },
+      {
+        "idx": 7,
+        "name": "b_opp_max_prog",
+        "mean_abs_contrib": 0.255186
+      },
+      {
+        "idx": 27,
+        "name": "g_opp_max_prog",
+        "mean_abs_contrib": 0.248605
+      },
+      {
+        "idx": 39,
+        "name": "opp_max",
+        "mean_abs_contrib": 0.242633
+      },
+      {
+        "idx": 52,
+        "name": "opp_advanceable",
+        "mean_abs_contrib": 0.227251
+      },
+      {
+        "idx": 1,
+        "name": "a_opp_present",
+        "mean_abs_contrib": 0.219758
+      },
+      {
+        "idx": 53,
+        "name": "own_promo_ready",
+        "mean_abs_contrib": 0.206222
+      },
+      {
+        "idx": 42,
+        "name": "own_rank7_count",
+        "mean_abs_contrib": 0.205774
+      }
+    ],
+    "top_residual_corr": [
+      {
+        "idx": 37,
+        "name": "progress_diff",
+        "corr_with_residual": -0.1098
+      },
+      {
+        "idx": 34,
+        "name": "material_diff",
+        "corr_with_residual": -0.0933
+      },
+      {
+        "idx": 70,
+        "name": "passed_min_diff",
+        "corr_with_residual": -0.0781
+      },
+      {
+        "idx": 67,
+        "name": "own_wins_race_flag",
+        "corr_with_residual": -0.0666
+      },
+      {
+        "idx": 32,
+        "name": "own_count",
+        "corr_with_residual": -0.0544
+      },
+      {
+        "idx": 74,
+        "name": "opp_stacked",
+        "corr_with_residual": 0.0535
+      },
+      {
+        "idx": 39,
+        "name": "opp_max",
+        "corr_with_residual": 0.0522
+      },
+      {
+        "idx": 57,
+        "name": "opp_race",
+        "corr_with_residual": 0.0511
+      },
+      {
+        "idx": 69,
+        "name": "opp_passed_min",
+        "corr_with_residual": -0.0499
+      },
+      {
+        "idx": 36,
+        "name": "opp_progress_sum",
+        "corr_with_residual": 0.0489
+      },
+      {
+        "idx": 73,
+        "name": "own_stacked",
+        "corr_with_residual": -0.0485
+      },
+      {
+        "idx": 66,
+        "name": "race_min_diff",
+        "corr_with_residual": -0.0467
+      },
+      {
+        "idx": 41,
+        "name": "opp_passed",
+        "corr_with_residual": 0.0461
+      },
+      {
+        "idx": 33,
+        "name": "opp_count",
+        "corr_with_residual": 0.0434
+      },
+      {
+        "idx": 60,
+        "name": "own_defended",
+        "corr_with_residual": 0.0404
+      },
+      {
+        "idx": 68,
+        "name": "own_passed_min",
+        "corr_with_residual": 0.038
+      },
+      {
+        "idx": 51,
+        "name": "own_advanceable",
+        "corr_with_residual": -0.0379
+      },
+      {
+        "idx": 54,
+        "name": "opp_promo_ready",
+        "corr_with_residual": 0.0376
+      },
+      {
+        "idx": 43,
+        "name": "opp_rank2_count",
+        "corr_with_residual": 0.0376
+      },
+      {
+        "idx": 53,
+        "name": "own_promo_ready",
+        "corr_with_residual": -0.0365
+      }
+    ]
+  },
+  "motif_metrics": [
+    {
+      "name": "own_promo_ready (f42>0)",
+      "n": 28554,
+      "frac": 0.1348,
+      "own_win_rate": 0.9544,
+      "model_mean_pred": 0.9998,
+      "logloss": 0.7018,
+      "brier": 0.0456
+    },
+    {
+      "name": "opp_promo_ready (f43>0)",
+      "n": 31672,
+      "frac": 0.1495,
+      "own_win_rate": 0.1395,
+      "model_mean_pred": 0.11,
+      "logloss": 0.6653,
+      "brier": 0.0505
+    },
+    {
+      "name": "both_ready",
+      "n": 3488,
+      "frac": 0.0165,
+      "own_win_rate": 0.9042,
+      "model_mean_pred": 0.9988,
+      "logloss": 1.2093,
+      "brier": 0.0962
+    },
+    {
+      "name": "opp_ready_only",
+      "n": 28184,
+      "frac": 0.133,
+      "own_win_rate": 0.0449,
+      "model_mean_pred": 0.0,
+      "logloss": 0.598,
+      "brier": 0.0449
+    },
+    {
+      "name": "own_ready_only",
+      "n": 25066,
+      "frac": 0.1183,
+      "own_win_rate": 0.9614,
+      "model_mean_pred": 1.0,
+      "logloss": 0.6312,
+      "brier": 0.0386
+    },
+    {
+      "name": "ep_available (f44>0)",
+      "n": 5085,
+      "frac": 0.024,
+      "own_win_rate": 0.5569,
+      "model_mean_pred": 0.5488,
+      "logloss": 0.5634,
+      "brier": 0.1233
+    },
+    {
+      "name": "own_passed_any (f40>0)",
+      "n": 62016,
+      "frac": 0.2927,
+      "own_win_rate": 0.7084,
+      "model_mean_pred": 0.7381,
+      "logloss": 0.6356,
+      "brier": 0.0596
+    },
+    {
+      "name": "opp_passed_any (f41>0)",
+      "n": 65647,
+      "frac": 0.3098,
+      "own_win_rate": 0.3448,
+      "model_mean_pred": 0.3217,
+      "logloss": 0.6205,
+      "brier": 0.0626
+    },
+    {
+      "name": "no_passed_either",
+      "n": 120752,
+      "frac": 0.5699,
+      "own_win_rate": 0.5115,
+      "model_mean_pred": 0.5241,
+      "logloss": 0.679,
+      "brier": 0.235
+    },
+    {
+      "name": "passed_race_flag (f67=1)",
+      "n": 46060,
+      "frac": 0.2174,
+      "own_win_rate": 0.935,
+      "model_mean_pred": 0.9928,
+      "logloss": 0.6392,
+      "brier": 0.0618
+    },
+    {
+      "name": "clear_race_wins",
+      "n": 116511,
+      "frac": 0.5498,
+      "own_win_rate": 0.7126,
+      "model_mean_pred": 0.7356,
+      "logloss": 0.6691,
+      "brier": 0.1683
+    },
+    {
+      "name": "own_unstoppable",
+      "n": 42416,
+      "frac": 0.2002,
+      "own_win_rate": 0.9429,
+      "model_mean_pred": 0.9981,
+      "logloss": 0.6495,
+      "brier": 0.0568
+    },
+    {
+      "name": "opp_unstoppable",
+      "n": 45788,
+      "frac": 0.2161,
+      "own_win_rate": 0.1488,
+      "model_mean_pred": 0.1103,
+      "logloss": 0.6325,
+      "brier": 0.0631
+    },
+    {
+      "name": "headon_lock>0",
+      "n": 143440,
+      "frac": 0.6769,
+      "own_win_rate": 0.5129,
+      "model_mean_pred": 0.5159,
+      "logloss": 0.6385,
+      "brier": 0.1446
+    },
+    {
+      "name": "own_immobile>0",
+      "n": 136925,
+      "frac": 0.6462,
+      "own_win_rate": 0.5036,
+      "model_mean_pred": 0.5069,
+      "logloss": 0.6393,
+      "brier": 0.1462
+    },
+    {
+      "name": "opp_immobile>0",
+      "n": 139677,
+      "frac": 0.6592,
+      "own_win_rate": 0.5191,
+      "model_mean_pred": 0.5214,
+      "logloss": 0.6384,
+      "brier": 0.1459
+    },
+    {
+      "name": "own_passed_supported>0",
+      "n": 12106,
+      "frac": 0.0571,
+      "own_win_rate": 0.6367,
+      "model_mean_pred": 0.6683,
+      "logloss": 0.6998,
+      "brier": 0.068
+    },
+    {
+      "name": "own_two_away>0",
+      "n": 27244,
+      "frac": 0.1286,
+      "own_win_rate": 0.5427,
+      "model_mean_pred": 0.5519,
+      "logloss": 0.6613,
+      "brier": 0.0682
+    },
+    {
+      "name": "opp_two_away>0",
+      "n": 34260,
+      "frac": 0.1617,
+      "own_win_rate": 0.5436,
+      "model_mean_pred": 0.5455,
+      "logloss": 0.6637,
+      "brier": 0.0826
+    },
+    {
+      "name": "own_second_max>0",
+      "n": 174061,
+      "frac": 0.8214,
+      "own_win_rate": 0.5143,
+      "model_mean_pred": 0.5208,
+      "logloss": 0.6383,
+      "brier": 0.1424
+    }
+  ],
+  "forced_result_checks": {
+    "own_ready_only_n": 25066,
+    "own_ready_only_outcome_win_frac": 0.96142,
+    "own_ready_only_model_logloss": 0.63119,
+    "own_ready_only_model_mean_pred": 1.0,
+    "opp_ready_only_n": 28184,
+    "opp_ready_only_outcome_win_frac": 0.04488,
+    "opp_ready_only_model_logloss": 0.59801,
+    "opp_ready_only_model_mean_pred": 1e-05,
+    "both_ready_n": 3488,
+    "both_ready_outcome_win_frac": 0.90424,
+    "both_ready_model_mean_pred": 0.99877
+  },
+  "race_rule_checks": {
+    "passed_race_flag_acc": 0.6789,
+    "passed_race_flag_when_own_win_n": 46060,
+    "passed_race_flag_when_own_win_actual_win": 0.935,
+    "passed_race_flag_when_not_actual_win": 0.3923,
+    "clear_race_flag_acc": 0.7235,
+    "opp_unstoppable_n": 45788,
+    "opp_unstoppable_actual_own_win": 0.1488,
+    "own_unstoppable_actual_own_win": 0.9429,
+    "own_unstoppable_n": 42416
+  },
+  "high_loss": {
+    "top5pct_loss_threshold": 1.8303,
+    "mean_loss_all": 0.648,
+    "mean_loss_high": 6.4199,
+    "high_motif_rates": {
+      "own_promo_ready (f42>0)": 0.1229,
+      "opp_promo_ready (f43>0)": 0.151,
+      "both_ready": 0.0316,
+      "opp_ready_only": 0.1194,
+      "own_ready_only": 0.0913,
+      "ep_available (f44>0)": 0.0299,
+      "own_passed_any (f40>0)": 0.3429,
+      "opp_passed_any (f41>0)": 0.3769,
+      "no_passed_either": 0.4725,
+      "passed_race_flag (f67=1)": 0.2633,
+      "clear_race_wins": 0.5359,
+      "own_unstoppable": 0.2277,
+      "opp_unstoppable": 0.2707,
+      "headon_lock>0": 0.812,
+      "own_immobile>0": 0.7809,
+      "opp_immobile>0": 0.7943,
+      "own_passed_supported>0": 0.0776,
+      "own_two_away>0": 0.1571,
+      "opp_two_away>0": 0.2037,
+      "own_second_max>0": 0.9782
+    },
+    "all_motif_rates": {
+      "own_promo_ready (f42>0)": 0.1348,
+      "opp_promo_ready (f43>0)": 0.1495,
+      "both_ready": 0.0165,
+      "opp_ready_only": 0.133,
+      "own_ready_only": 0.1183,
+      "ep_available (f44>0)": 0.024,
+      "own_passed_any (f40>0)": 0.2927,
+      "opp_passed_any (f41>0)": 0.3098,
+      "no_passed_either": 0.5699,
+      "passed_race_flag (f67=1)": 0.2174,
+      "clear_race_wins": 0.5498,
+      "own_unstoppable": 0.2002,
+      "opp_unstoppable": 0.2161,
+      "headon_lock>0": 0.6769,
+      "own_immobile>0": 0.6462,
+      "opp_immobile>0": 0.6592,
+      "own_passed_supported>0": 0.0571,
+      "own_two_away>0": 0.1286,
+      "opp_two_away>0": 0.1617,
+      "own_second_max>0": 0.8214
+    },
+    "top20_high_loss_positions": [
+      {
+        "loss": 19.746,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 22,
+        "game": 7394,
+        "us": 18014952561314048,
+        "them": 25904021504,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 3.0,
+        "opp_passed": 0.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.5,
+          "opp_second_max": 0.333,
+          "own_passed_progress_sum": 0.262,
+          "own_passed_clean": 0.429,
+          "own_best_attacked_progress": 0.167,
+          "opp_best_attacked_progress": 0.5,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.286,
+          "opp_adjacent_pairs": 0.286
+        }
+      },
+      {
+        "loss": 19.562,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 20,
+        "game": 7394,
+        "us": 18014952561838336,
+        "them": 94489280512,
+        "ep": 4398046511104,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 3.0,
+        "opp_passed": 0.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.5,
+          "opp_second_max": 0.333,
+          "own_blocked_by_own": 0.143,
+          "own_immobile": 0.143,
+          "own_passed_progress_sum": 0.262,
+          "own_passed_clean": 0.429,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.286,
+          "opp_adjacent_pairs": 0.143
+        }
+      },
+      {
+        "loss": 19.518,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 24,
+        "game": 7394,
+        "us": 18014952560787712,
+        "them": 25770852352,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 3.0,
+        "opp_passed": 1.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.5,
+          "opp_second_max": 0.333,
+          "opp_two_away": 0.143,
+          "own_passed_progress_sum": 0.262,
+          "opp_passed_progress_sum": 0.095,
+          "own_passed_clean": 0.429,
+          "opp_passed_clean": 0.143,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.143,
+          "opp_adjacent_pairs": 0.143
+        }
+      },
+      {
+        "loss": 19.481,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 19,
+        "game": 6886,
+        "us": 36029089078846720,
+        "them": 4574007059808256,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 2.0,
+        "opp_passed": 0.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.5,
+          "opp_second_max": 0.333,
+          "own_headon_locks": 0.143,
+          "opp_headon_locks": 0.143,
+          "own_blocked_by_own": 0.143,
+          "own_immobile": 0.286,
+          "opp_immobile": 0.143,
+          "own_passed_progress_sum": 0.19,
+          "own_passed_clean": 0.286,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.286,
+          "opp_adjacent_pairs": 0.286
+        }
+      },
+      {
+        "loss": 19.471,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 30,
+        "game": 5444,
+        "us": 18015498583146496,
+        "them": 8590458880,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 4.0,
+        "opp_passed": 1.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.667,
+          "opp_second_max": 0.333,
+          "own_two_away": 0.143,
+          "opp_two_away": 0.143,
+          "own_passed_progress_sum": 0.286,
+          "opp_passed_progress_sum": 0.095,
+          "own_passed_clean": 0.571,
+          "opp_passed_clean": 0.143,
+          "own_best_attacked_progress": 0.333,
+          "opp_best_attacked_progress": 0.333,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.286
+        }
+      },
+      {
+        "loss": 19.449,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 32,
+        "game": 5444,
+        "us": 18015635468451840,
+        "them": 17301504,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 4.0,
+        "opp_passed": 2.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.667,
+          "opp_second_max": 0.5,
+          "own_two_away": 0.143,
+          "opp_two_away": 0.143,
+          "own_passed_progress_sum": 0.31,
+          "opp_passed_progress_sum": 0.167,
+          "own_passed_clean": 0.571,
+          "opp_passed_clean": 0.286,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.286
+        }
+      },
+      {
+        "loss": 19.385,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 17,
+        "game": 4388,
+        "us": 4503603385468672,
+        "them": 18014420152090624,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 1.0,
+        "opp_passed": 0.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.333,
+          "opp_second_max": 0.5,
+          "own_passed_progress_sum": 0.119,
+          "own_passed_clean": 0.143,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.714,
+          "opp_adjacent_pairs": 0.429
+        }
+      },
+      {
+        "loss": 19.369,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 28,
+        "game": 5444,
+        "us": 18014407661453312,
+        "them": 3298535407616,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 3.0,
+        "opp_passed": 1.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.5,
+          "opp_second_max": 0.167,
+          "opp_two_away": 0.143,
+          "own_headon_locks": 0.143,
+          "opp_headon_locks": 0.143,
+          "opp_immobile": 0.143,
+          "own_passed_progress_sum": 0.19,
+          "opp_passed_progress_sum": 0.095,
+          "own_passed_clean": 0.429,
+          "opp_passed_clean": 0.143,
+          "own_best_attacked_progress": 0.5,
+          "opp_best_attacked_progress": 0.167,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.429,
+          "opp_adjacent_pairs": 0.143
+        }
+      },
+      {
+        "loss": 19.328,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 21,
+        "game": 6886,
+        "us": 36029089078912000,
+        "them": 4573972834287616,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 2.0,
+        "opp_passed": 0.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.5,
+          "opp_second_max": 0.5,
+          "own_headon_locks": 0.143,
+          "opp_headon_locks": 0.143,
+          "own_blocked_by_own": 0.143,
+          "own_immobile": 0.286,
+          "opp_immobile": 0.143,
+          "own_passed_progress_sum": 0.19,
+          "own_passed_clean": 0.286,
+          "own_best_attacked_progress": 0.167,
+          "opp_best_attacked_progress": 0.5,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.286,
+          "opp_adjacent_pairs": 0.286
+        }
+      },
+      {
+        "loss": 19.272,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 34,
+        "game": 5444,
+        "us": 18015637607546880,
+        "them": 589824,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 4.0,
+        "opp_passed": 2.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.667,
+          "opp_second_max": 0.667,
+          "own_two_away": 0.143,
+          "opp_two_away": 0.286,
+          "own_passed_progress_sum": 0.333,
+          "opp_passed_progress_sum": 0.19,
+          "own_passed_clean": 0.571,
+          "opp_passed_clean": 0.286,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.286
+        }
+      },
+      {
+        "loss": 19.242,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 23,
+        "game": 6886,
+        "us": 36033469945553920,
+        "them": 4573972800864256,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 2.0,
+        "opp_passed": 0.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.667,
+          "opp_second_max": 0.5,
+          "own_two_away": 0.143,
+          "opp_two_away": 0.143,
+          "own_headon_locks": 0.143,
+          "opp_headon_locks": 0.143,
+          "own_blocked_by_own": 0.143,
+          "own_immobile": 0.286,
+          "opp_immobile": 0.143,
+          "own_passed_progress_sum": 0.214,
+          "own_passed_clean": 0.286,
+          "opp_best_attacked_progress": 0.667,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.286,
+          "opp_adjacent_pairs": 0.286
+        }
+      },
+      {
+        "loss": 19.033,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 19,
+        "game": 295,
+        "us": 36028935532841984,
+        "them": 2287353569738752,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 1.0,
+        "opp_passed": 0.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.5,
+          "opp_second_max": 0.333,
+          "own_headon_locks": 0.286,
+          "opp_headon_locks": 0.286,
+          "own_immobile": 0.286,
+          "opp_immobile": 0.286,
+          "own_passed_progress_sum": 0.119,
+          "own_passed_clean": 0.143,
+          "own_best_attacked_progress": 0.167,
+          "opp_best_attacked_progress": 0.5,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.857,
+          "opp_adjacent_pairs": 0.857
+        }
+      },
+      {
+        "loss": 18.929,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 19,
+        "game": 4966,
+        "us": 36028798095067392,
+        "them": 1417943187456,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 1.0,
+        "opp_passed": 0.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.333,
+          "opp_second_max": 0.5,
+          "own_headon_locks": 0.429,
+          "opp_headon_locks": 0.429,
+          "own_immobile": 0.429,
+          "opp_immobile": 0.429,
+          "own_passed_progress_sum": 0.119,
+          "own_passed_clean": 0.143,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.429,
+          "opp_adjacent_pairs": 0.571
+        }
+      },
+      {
+        "loss": 18.811,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 17,
+        "game": 6469,
+        "us": 36029071899105536,
+        "them": 20267367191805952,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 1.0,
+        "opp_passed": 0.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.5,
+          "opp_second_max": 0.5,
+          "own_headon_locks": 0.286,
+          "opp_headon_locks": 0.286,
+          "own_immobile": 0.143,
+          "opp_immobile": 0.286,
+          "own_passed_progress_sum": 0.119,
+          "own_passed_clean": 0.143,
+          "own_best_attacked_progress": 0.167,
+          "opp_best_attacked_progress": 0.5,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.714,
+          "opp_adjacent_pairs": 0.857
+        }
+      },
+      {
+        "loss": 18.785,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 21,
+        "game": 4670,
+        "us": 2322168559995136,
+        "them": 5469372416,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 2.0,
+        "opp_passed": 0.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.667,
+          "opp_second_max": 0.5,
+          "own_two_away": 0.143,
+          "own_passed_progress_sum": 0.214,
+          "own_passed_clean": 0.286,
+          "own_best_attacked_progress": 0.167,
+          "opp_best_attacked_progress": 0.5,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.286,
+          "opp_adjacent_pairs": 0.286
+        }
+      },
+      {
+        "loss": 18.758,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 11,
+        "game": 295,
+        "us": 36028798092721664,
+        "them": 15765094071795712,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 1.0,
+        "opp_passed": 0.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.333,
+          "opp_second_max": 0.333,
+          "own_headon_locks": 0.143,
+          "opp_headon_locks": 0.143,
+          "own_immobile": 0.143,
+          "opp_immobile": 0.143,
+          "own_passed_progress_sum": 0.119,
+          "own_passed_clean": 0.143,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.857,
+          "opp_adjacent_pairs": 0.857
+        }
+      },
+      {
+        "loss": 18.734,
+        "y": 1,
+        "pred": 0.0,
+        "ply": 29,
+        "game": 5462,
+        "us": 26390476881920,
+        "them": 282033322741760,
+        "ep": 0,
+        "own_ready": false,
+        "opp_ready": true,
+        "own_passed": 2.0,
+        "opp_passed": 3.0,
+        "race_flag": false,
+        "cands": {
+          "own_second_max": 0.667,
+          "opp_second_max": 0.833,
+          "own_two_away": 0.286,
+          "opp_two_away": 0.143,
+          "own_headon_locks": 0.286,
+          "opp_headon_locks": 0.286,
+          "own_immobile": 0.286,
+          "opp_immobile": 0.143,
+          "own_passed_progress_sum": 0.19,
+          "opp_passed_progress_sum": 0.333,
+          "own_passed_clean": 0.286,
+          "opp_passed_clean": 0.429,
+          "own_best_attacked_progress": 0.333,
+          "opp_best_attacked_progress": 0.333,
+          "opp_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.286,
+          "opp_adjacent_pairs": 0.429
+        }
+      },
+      {
+        "loss": 18.647,
+        "y": 1,
+        "pred": 0.0,
+        "ply": 27,
+        "game": 5462,
+        "us": 8867010314240,
+        "them": 282033389588480,
+        "ep": 0,
+        "own_ready": false,
+        "opp_ready": true,
+        "own_passed": 2.0,
+        "opp_passed": 3.0,
+        "race_flag": false,
+        "cands": {
+          "own_second_max": 0.5,
+          "opp_second_max": 0.833,
+          "own_two_away": 0.143,
+          "own_headon_locks": 0.286,
+          "opp_headon_locks": 0.286,
+          "own_immobile": 0.286,
+          "opp_immobile": 0.143,
+          "own_passed_supported": 0.143,
+          "opp_passed_supported": 0.143,
+          "own_passed_progress_sum": 0.167,
+          "opp_passed_progress_sum": 0.31,
+          "own_passed_clean": 0.286,
+          "opp_passed_clean": 0.429,
+          "own_best_attacked_progress": 0.333,
+          "opp_best_attacked_progress": 0.333,
+          "opp_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.286,
+          "opp_adjacent_pairs": 0.429
+        }
+      },
+      {
+        "loss": 18.548,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 29,
+        "game": 4965,
+        "us": 36099234483800064,
+        "them": 18014399080497152,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 2.0,
+        "opp_passed": 1.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.667,
+          "opp_second_max": 0.667,
+          "own_two_away": 0.143,
+          "opp_two_away": 0.286,
+          "own_headon_locks": 0.429,
+          "opp_headon_locks": 0.429,
+          "own_immobile": 0.429,
+          "opp_immobile": 0.429,
+          "own_passed_supported": 0.143,
+          "opp_passed_supported": 0.143,
+          "own_passed_progress_sum": 0.19,
+          "opp_passed_progress_sum": 0.095,
+          "own_passed_clean": 0.286,
+          "opp_passed_clean": 0.143,
+          "own_best_attacked_progress": 0.167,
+          "opp_best_attacked_progress": 0.5,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.286,
+          "opp_adjacent_pairs": 0.286
+        }
+      },
+      {
+        "loss": 18.513,
+        "y": 0,
+        "pred": 1.0,
+        "ply": 23,
+        "game": 4966,
+        "us": 36028798128357632,
+        "them": 1409286668288,
+        "ep": 0,
+        "own_ready": true,
+        "opp_ready": false,
+        "own_passed": 1.0,
+        "opp_passed": 2.0,
+        "race_flag": true,
+        "cands": {
+          "own_second_max": 0.333,
+          "opp_second_max": 0.5,
+          "opp_two_away": 0.143,
+          "own_headon_locks": 0.286,
+          "opp_headon_locks": 0.286,
+          "own_immobile": 0.286,
+          "opp_immobile": 0.286,
+          "own_passed_progress_sum": 0.119,
+          "opp_passed_progress_sum": 0.143,
+          "own_passed_clean": 0.143,
+          "opp_passed_clean": 0.143,
+          "own_clear_race_wins": 1.0,
+          "own_unstoppable": 1.0,
+          "own_adjacent_pairs": 0.429,
+          "opp_adjacent_pairs": 0.143
+        }
+      }
+    ]
+  },
+  "candidate_residual_corr": [
+    {
+      "idx": 96,
+      "name": "own_unstoppable",
+      "corr_with_residual": -0.06,
+      "mean": 0.2002,
+      "nonzero_frac": 0.2002
+    },
+    {
+      "idx": 97,
+      "name": "opp_unstoppable",
+      "corr_with_residual": 0.0596,
+      "mean": 0.2161,
+      "nonzero_frac": 0.2161
+    },
+    {
+      "idx": 92,
+      "name": "opp_passed_clean",
+      "corr_with_residual": 0.0452,
+      "mean": 0.0654,
+      "nonzero_frac": 0.3098
+    },
+    {
+      "idx": 90,
+      "name": "opp_passed_progress_sum",
+      "corr_with_residual": 0.0447,
+      "mean": 0.0433,
+      "nonzero_frac": 0.3084
+    },
+    {
+      "idx": 95,
+      "name": "own_clear_race_wins",
+      "corr_with_residual": -0.044,
+      "mean": 0.5498,
+      "nonzero_frac": 0.5498
+    },
+    {
+      "idx": 78,
+      "name": "opp_second_max",
+      "corr_with_residual": 0.0394,
+      "mean": 0.3383,
+      "nonzero_frac": 0.87
+    },
+    {
+      "idx": 89,
+      "name": "own_passed_progress_sum",
+      "corr_with_residual": -0.036,
+      "mean": 0.0404,
+      "nonzero_frac": 0.2913
+    },
+    {
+      "idx": 91,
+      "name": "own_passed_clean",
+      "corr_with_residual": -0.0345,
+      "mean": 0.0622,
+      "nonzero_frac": 0.2927
+    },
+    {
+      "idx": 94,
+      "name": "opp_best_attacked_progress",
+      "corr_with_residual": -0.0322,
+      "mean": 0.1456,
+      "nonzero_frac": 0.3805
+    },
+    {
+      "idx": 99,
+      "name": "own_adjacent_pairs",
+      "corr_with_residual": -0.03,
+      "mean": 0.5433,
+      "nonzero_frac": 0.9743
+    },
+    {
+      "idx": 88,
+      "name": "opp_passed_supported",
+      "corr_with_residual": 0.0202,
+      "mean": 0.0094,
+      "nonzero_frac": 0.06
+    },
+    {
+      "idx": 77,
+      "name": "own_second_max",
+      "corr_with_residual": -0.0193,
+      "mean": 0.3119,
+      "nonzero_frac": 0.8214
+    },
+    {
+      "idx": 100,
+      "name": "opp_adjacent_pairs",
+      "corr_with_residual": 0.0174,
+      "mean": 0.5459,
+      "nonzero_frac": 0.9748
+    },
+    {
+      "idx": 87,
+      "name": "own_passed_supported",
+      "corr_with_residual": -0.0152,
+      "mean": 0.0089,
+      "nonzero_frac": 0.0571
+    },
+    {
+      "idx": 84,
+      "name": "opp_blocked_by_own",
+      "corr_with_residual": 0.0138,
+      "mean": 0.0104,
+      "nonzero_frac": 0.0707
+    },
+    {
+      "idx": 83,
+      "name": "own_blocked_by_own",
+      "corr_with_residual": -0.0134,
+      "mean": 0.0084,
+      "nonzero_frac": 0.0571
+    },
+    {
+      "idx": 85,
+      "name": "own_immobile",
+      "corr_with_residual": 0.0113,
+      "mean": 0.1642,
+      "nonzero_frac": 0.6462
+    },
+    {
+      "idx": 86,
+      "name": "opp_immobile",
+      "corr_with_residual": 0.0092,
+      "mean": 0.1721,
+      "nonzero_frac": 0.6592
+    },
+    {
+      "idx": 93,
+      "name": "own_best_attacked_progress",
+      "corr_with_residual": -0.009,
+      "mean": 0.1287,
+      "nonzero_frac": 0.363
+    },
+    {
+      "idx": 81,
+      "name": "own_headon_locks",
+      "corr_with_residual": 0.0081,
+      "mean": 0.181,
+      "nonzero_frac": 0.6769
+    },
+    {
+      "idx": 82,
+      "name": "opp_headon_locks",
+      "corr_with_residual": 0.0081,
+      "mean": 0.181,
+      "nonzero_frac": 0.6769
+    },
+    {
+      "idx": 98,
+      "name": "ep_moves",
+      "corr_with_residual": 0.0056,
+      "mean": 0.0125,
+      "nonzero_frac": 0.024
+    },
+    {
+      "idx": 80,
+      "name": "opp_two_away",
+      "corr_with_residual": 0.0032,
+      "mean": 0.0256,
+      "nonzero_frac": 0.1617
+    },
+    {
+      "idx": 79,
+      "name": "own_two_away",
+      "corr_with_residual": 0.0009,
+      "mean": 0.0201,
+      "nonzero_frac": 0.1286
+    }
+  ]
+}

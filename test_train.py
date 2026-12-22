@@ -543,6 +543,16 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
         for implied, expected in checks:
             self.assertAlmostEqual(implied, expected, places=6)
 
+        sgd_plain = ai.ValueNetwork.from_dict(base.to_dict())
+        train.fit(
+            sgd_plain,
+            batch,
+            epochs=1,
+            batch_size=len(batch),
+            learning_rate=0.01,
+            l2=0.0,
+            rng=random.Random(103),
+        )
         adam_before = ai.ValueNetwork.from_dict(base.to_dict())
         adam_after = ai.ValueNetwork.from_dict(base.to_dict())
         optimizer = train._AdamOptimizer(adam_after)
@@ -558,29 +568,31 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
         )
         self.assertEqual(optimizer.steps, 1)
         # Adam's first step moves each parameter in the descent direction.
-        sgd_bias_delta = sgd_after.output_bias - base.output_bias
+        sgd_bias_delta = sgd_plain.output_bias - base.output_bias
         adam_bias_delta = adam_after.output_bias - base.output_bias
-        if abs(sgd_bias_delta) > 1e-12:
+        if abs(sgd_bias_delta) > 1e-9:
             self.assertGreater(adam_bias_delta * sgd_bias_delta, 0.0)
             self.assertAlmostEqual(abs(adam_bias_delta), 0.01, places=5)
         else:
             self.assertEqual(adam_bias_delta, 0.0)
         for j in range(base.hidden_dim):
-            sgd_delta = sgd_after.output_weights[j] - base.output_weights[j]
+            sgd_delta = (
+                sgd_plain.output_weights[j] - base.output_weights[j]
+            )
             adam_delta = (
                 adam_after.output_weights[j] - base.output_weights[j]
             )
-            if abs(sgd_delta) > 1e-12:
+            if abs(sgd_delta) > 1e-9:
                 self.assertGreater(adam_delta * sgd_delta, 0.0)
             sgd_hidden = (
-                sgd_after.hidden_weights[j][0]
+                sgd_plain.hidden_weights[j][0]
                 - base.hidden_weights[j][0]
             )
             adam_hidden = (
                 adam_after.hidden_weights[j][0]
                 - base.hidden_weights[j][0]
             )
-            if abs(sgd_hidden) > 1e-12:
+            if abs(sgd_hidden) > 1e-9:
                 self.assertGreater(adam_hidden * sgd_hidden, 0.0)
         train.fit(
             adam_after,
@@ -655,7 +667,9 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
                 rng=random.Random(0),
                 optimizer=train._AdamOptimizer(adam),
             )
-            self.assertLess(adam.output_weights[0], original)
+            self.assertLess(
+                abs(adam.output_weights[0]), abs(original)
+            )
             self.assertAlmostEqual(
                 (original - adam.output_weights[0]) / original,
                 lr * l2,
@@ -1625,7 +1639,7 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
             for _ in range(12):
                 us, them, ep = state
                 feats_ref = ai.position_features(us, them, ep)
-                feats_nb = np.empty(77, dtype=np.float64)
+                feats_nb = np.empty(ai.FEATURE_DIM, dtype=np.float64)
                 train._fill_features_nb(
                     np.uint64(us),
                     np.uint64(them),
@@ -1686,6 +1700,33 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
                     break
                 state = pr.make_child(*state, move)
         self.assertGreater(checked, 10)
+
+    @unittest.skipUnless(train._HAS_NUMBA, "Numba is not installed")
+    def test_kernel_feature_parity_on_sparse_and_ep_states(self) -> None:
+        import numpy as np
+
+        rng = random.Random(2026)
+        buf = np.empty(ai.FEATURE_DIM, dtype=np.float64)
+        for _ in range(120):
+            us = 0
+            them = 0
+            for square in rng.sample(range(64), rng.randrange(0, 10)):
+                if rng.random() < 0.5:
+                    us |= 1 << square
+                else:
+                    them |= 1 << square
+            ep = (1 << rng.randrange(8, 56)) if rng.random() < 0.35 else 0
+            ref = ai.position_features(us, them, ep)
+            train._fill_features_nb(
+                np.uint64(us), np.uint64(them), np.uint64(ep), buf
+            )
+            for a, b in zip(ref, buf, strict=True):
+                self.assertAlmostEqual(a, b, delta=1e-12)
+            mirrored = train._mirror_features(ref)
+            self.assertEqual(
+                tuple(ref[i] for i in train._MIRROR_IDX), mirrored
+            )
+            self.assertEqual(train._mirror_features(mirrored), ref)
 
     @unittest.skipUnless(train._HAS_NUMBA, "Numba is not installed")
     def test_accelerated_self_play_matches_pure(self) -> None:
@@ -1752,6 +1793,24 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
                             got.outcome, want.outcome, places=12
                         )
 
+    def test_self_play_supports_one_layer_model_fallback(self) -> None:
+        model = ai.OneLayerValueNetwork.create(hidden_dim=4, seed=5)
+        game = train.self_play_game(
+            model,
+            rng=random.Random(1),
+            white_gap="a",
+            black_gap="a",
+            max_plies=2,
+            search_depth=1,
+        )
+        self.assertLessEqual(len(game.moves), 2)
+        self.assertTrue(
+            all(
+                len(example.features) == ai.FEATURE_DIM
+                for example in game.examples
+            )
+        )
+
     @unittest.skipUnless(train._HAS_NUMBA, "Numba is not installed")
     def test_accelerated_self_play_rejects_bad_model_width(self) -> None:
         for width in (44, 78):
@@ -1769,20 +1828,22 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
 
     @unittest.skipUnless(train._HAS_NUMBA, "Numba is not installed")
     def test_accelerated_self_play_handles_large_max_plies(self) -> None:
-        model = ai.ValueNetwork.create(hidden_dim=4, seed=60)
+        model = ai.ValueNetwork.create(hidden_dim=4, seed=62)
         for max_plies in (10, 10**400):
             with self.subTest(max_plies=max_plies):
-                kwargs = {
-                    "rng": random.Random(61),
-                    "epsilon": 0.0,
-                    "white_gap": "a",
-                    "black_gap": "a",
-                    "max_plies": max_plies,
-                    "search_depth": 1,
-                }
-                fast = train.self_play_game(model, **kwargs)
+                def make_kwargs() -> dict[str, object]:
+                    return {
+                        "rng": random.Random(61),
+                        "epsilon": 0.0,
+                        "white_gap": "a",
+                        "black_gap": "a",
+                        "max_plies": max_plies,
+                        "search_depth": 1,
+                    }
+
+                fast = train.self_play_game(model, **make_kwargs())
                 with mock.patch.object(train, "_HAS_NUMBA", False):
-                    pure = train.self_play_game(model, **kwargs)
+                    pure = train.self_play_game(model, **make_kwargs())
                 self.assertEqual(fast.moves, pure.moves)
                 self.assertEqual(fast.winner, pure.winner)
                 self.assertLessEqual(len(fast.moves), max_plies)

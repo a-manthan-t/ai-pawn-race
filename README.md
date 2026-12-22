@@ -54,58 +54,73 @@ still exposes the full 64-pair API for training and explicit calls). Without
 
 ## AI (`ai.py`)
 
-Gameplay in `ai.py` has no third-party dependencies. Self-play training lives
-in `train.py` and uses optional NumPy + Numba acceleration from
-`requirements.txt` inside a virtual environment (falling back to pure Python
-when they are absent).
+Core gameplay in `ai.py` has no required third-party dependencies. When
+NumPy + Numba from `requirements.txt` are installed in a virtual environment,
+play-time search uses the built-in Numba-accelerated implementation in
+`ai.py` (a cached, cancellable iterative search with persistent per-game
+tables, enabled by default); without them it falls back to the pure-Python
+search. Self-play training in `train.py` uses the same optional NumPy +
+Numba stack with a pure-Python fallback.
 
 `ai.py` implements a tiny AlphaZero-style value network with no third-party
-dependencies. It encodes a normalised position as 77 features: eight per-file
+dependencies. It encodes a normalised position as 84 features: eight per-file
 blocks (pawn presence and furthest progress for both sides), aggregates for
 material, progress, passed pawns, promotion threats and en passant, tactical
 terms such as capturable, hanging, blocked, advanceable and promotion-ready
 pawns, available en passant captures, and race distance, plus v3 race and
 structure terms (clear-file and passed-pawn race distances, race-winner flag,
-defended/double-push/mobility counts, stacked and isolated files). Model
-version 3 feeds the features through two 32-unit tanh hidden layers
-(77→32→32→1); version 2 supports a single 32-unit hidden layer (77→32→1).
+defended/double-push/mobility counts, stacked and isolated files) and v4
+terms (own/opponent unstoppable-passer flags, best attacked-pawn progress,
+second-most-advanced pawns, opponent two-away count, clear-file race win
+flag, clean passed pawns, opponent immobile pawns). Model version 3 feeds the
+features through two 32-unit tanh hidden layers (84→32→32→1); version 2
+supports a single 32-unit hidden layer (84→32→1).
 Both output the probability (0 to 1) that the side to move wins. To choose a
-move it runs an iterative-deepening negamax alpha-beta search with
-principal-variation search and a transposition table (10 plies by default at
-play time, with the network as the leaf evaluator, inline
-capture/promotion-first move generation, canonical en passant handling,
-immediate-win detection, and an unstoppable passer solver); terminal wins
-score 1.0. Values are discounted by `1 - win_delay_penalty` per ply (default
-`0.02`) so faster wins score higher than slower ones. `search_depth=1`
-reduces this to evaluating every legal successor position and picking the one
-giving the mover the highest win probability. When playing Black it also
-chooses the starting position from Black's perspective (`1 - P(White wins)`):
-`choose_gaps` evaluates all 64 White-gap/Black-gap combinations (with 1-ply
-network evaluation by default, used for training), while gameplay gap
-selection (`make_gap_chooser`, `DEFAULT_GAP_SEARCH_DEPTH = 2`) evaluates the
-32 canonical gap pairs with horizontal-mirror averaging and a shared
-transposition table.
+move it runs an iterative-deepening alpha-beta search with a transposition
+table (the pure-Python path also uses principal-variation search) and no
+artificial depth cap at play time: iterative deepening keeps increasing depth
+until the per-move time limit expires, with the network as the leaf
+evaluator, inline capture/promotion-first move generation, canonical en
+passant handling, immediate-win detection, and an unstoppable passer solver;
+terminal wins score 1.0. Values are discounted by
+`1 - win_delay_penalty` per ply (default `0.02`) so faster wins score higher
+than slower ones. `search_depth=1` reduces this to evaluating every legal
+successor position and picking the one giving the mover the highest win
+probability. When playing Black it also chooses the starting position from
+Black's perspective (`1 - P(White wins)`): `choose_gaps` evaluates all 64
+White-gap/Black-gap combinations (with 1-ply network evaluation by default,
+used for training), while gameplay gap selection (`make_gap_chooser`,
+`DEFAULT_GAP_SEARCH_DEPTH = 2`) evaluates the 32 canonical gap pairs with
+horizontal-mirror averaging and a shared transposition table.
 
 `make_chooser` keeps one transposition table, move-hint table and leaf memo
-across every move of a game (bounded at 250,000 entries each) so each search
-starts warm instead of rebuilding from scratch. It also bounds every
-own-turn search with a per-move time limit (default 3 seconds; iterative
-deepening returns the best move from the last completed depth, so a move is
-always produced promptly) and ponders in a background thread on the
-opponent's turn using the same shared tables (enabled by default; pass
-`ponder=False` to `make_chooser` or `--no-ponder` to the CLI to disable it).
-Pondering is cleaned up before each own move and cooperatively cancelled
-through a `threading.Event`. The `ai.py play` CLI also accepts
-`--time-limit SECONDS`:
+across every move of a game (bounded at 250,000 dict entries each in pure
+Python, or fixed-size Numba arrays in `ai.py`) so each search starts
+warm instead of rebuilding from scratch. It also bounds every own-turn search
+with a per-move time limit (default 3 seconds; iterative deepening returns the
+best move from the last completed depth, so a move is always produced
+promptly) and ponders in a background thread on the opponent's turn using the
+same shared tables (enabled by default; pass `ponder=False` to `make_chooser`
+or `--no-ponder` to the CLI to disable it). Pondering has no depth cap and is
+cleaned up before each own move and cooperatively cancelled through a
+`threading.Event`. The `ai.py play` CLI also accepts `--time-limit SECONDS`
+and `--no-numba`:
 
 ```bash
 python3 ai.py play W --model ai_model.json --time-limit 3
 python3 ai.py play B --model ai_model.json --time-limit 3 --no-ponder
+python3 ai.py play W --model ai_model.json --no-numba
 ```
 
 `run.py` is a small referee for two engine processes: it mediates the gap
 line, validates moves, and enforces a response timeout (5 seconds by
-default):
+default). The first cold Numba run compiles and caches the search kernels in
+the background (~4s once; cached runs load in ~0.1s); while a cold compile is
+in flight, the first move falls back to pure Python within the normal 3s
+budget and pondering waits so compilation is not starved. `run.py` allows a
+longer startup timeout for Black's gap line and White's first reply
+(`--startup-timeout`, default at least 10s); a process that exits very early
+during a cold compile may not persist the full kernel cache for the next run:
 
 ```bash
 python3 run.py                                  # shipped model plays itself
@@ -141,17 +156,19 @@ entry point moved here from `ai.py train`) also exposes `--td-lambda`,
 `--epsilon-start`/`--epsilon-end`, and periodic checkpoints via
 `--checkpoint-dir` and `--checkpoint-every`.
 The shipped `ai_model.json` is a compact `version=2` one-hidden-layer
-network (77→32→1, about 50 KB) from the depth-3 one-layer lineage. It was
-initialised from a 2,000-generation, 40-games-per-generation depth-3
-checkpoint and fine-tuned for 1,500 more generations with softmax exploration
+network (84→32→1, about 54 KB) using the v4 feature set. It was warm-started
+from the previous shipped 77-feature depth-3 lineage weights mapped into the
+84-feature layout (unchanged columns copied; replacement/appended columns
+zeroed) and fine-tuned for 1,500 generations with softmax exploration
 (temperature 0.10→0.015), EMA decay 0.995, a 100,000-position replay buffer,
 cosine learning rate 0.001→0.0002, TD(λ)=0.9, AdamW, round-robin gap
 scheduling, and `win_delay_penalty=0.0`. At evaluation settings (6-ply
 search, `win_delay_penalty=0.02`, exact endgame solving, balanced 128-game
-matches covering all 64 gap pairs with both colours) it beat the depth-3
-one-layer base checkpoint 74–54 (57.8%) and the `d3_2layer` v3 checkpoint
-73–55 (57.0%). Model files accept schema `version=3` (two hidden layers) and
-`version=2` (one hidden layer); other versions are rejected on load.
+matches covering all 64 gap pairs with both colours) it beat the exact
+previous 77-feature checkpoint 74–54 (57.8%, 95% CI [49.2, 66.0]). Model
+files accept schema `version=3` (two hidden layers) and `version=2` (one
+hidden layer), both with the current 84-feature input; other versions or
+widths are rejected on load.
 
 ```bash
 # Optional training venv (required for NumPy/Numba acceleration)
@@ -173,8 +190,12 @@ python3 ai.py play B --model ai_model.json
 Training shows an in-place progress bar (in a terminal) with the generation
 count, loss, epsilon, elapsed time, and estimated time remaining; when stdout
 is redirected it prints one log line per generation instead. It writes a
-compact JSON model file (`ai_model.json` is about 50 KB, well under 1 MB). To
-plug the model into `pawnrace.play_game` directly:
+compact JSON model file (`ai_model.json` is about 54 KB, well under 1 MB).
+Note that `train.py --model PATH` is an **output** path and trains a fresh
+two-hidden-layer (version 3) network; the shipped one-hidden-layer
+(version 2, 84-feature) model is trained/continued with the Numba 1-layer
+trainer in `research-findings/scale_2k/train_1layer.py`. To plug the model
+into `pawnrace.play_game` directly:
 
 ```python
 import sys
@@ -195,10 +216,11 @@ with ai.make_chooser(model) as chooser:  # 3s limit + background pondering
 
 ## Demo
 
-Open `game.html` for a browser replay of a 28-ply self-play game from the
-shipped checkpoint using 6-ply search, 2-ply gap choice, and the win-delay
-penalty. Black chose gaps `BA` (White missing `b`, Black missing `a`), and
-Black won by promoting on `h1` on ply 28.
+Open `game.html` for a browser replay of a 27-ply self-play game from the
+shipped v4-feature checkpoint using Numba-accelerated unbounded iterative
+deepening (3s/move), 2-ply gap choice, and the win-delay penalty. Black chose
+gaps `DA` (White missing `d`, Black missing `a`), and White won after `cxb5`
+on ply 27.
 
 ## Tests
 

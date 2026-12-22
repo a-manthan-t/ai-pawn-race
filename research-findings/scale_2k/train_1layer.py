@@ -1,4 +1,4 @@
-"""One-hidden-layer (77->32->1) Pawn Race value network and fast trainer.
+"""One-hidden-layer (84->32->1) Pawn Race value network and fast trainer.
 
 Reuses the bitboard, feature extraction, move generation, and transposition
 table helpers from :mod:`train` while adapting the MLP forward/backward passes,
@@ -35,6 +35,7 @@ import pawnrace as pr
 import train
 
 MODEL_VERSION_1LAYER = 2
+_FEATURE_DIM = ai.FEATURE_DIM
 _TT_SIZE = train._TT_SIZE  # 1 << 19
 _NEXTAFTER_1 = math.nextafter(1.0, 0.0)
 _U64 = np.uint64
@@ -505,7 +506,7 @@ def _search_value_1l_nb(
 ):
     stack_depth = depth + 2 if depth > 0 else 2
     moves_stack = np.empty((stack_depth, 64, 3), dtype=np.uint64)
-    scratch_feats = np.empty(77, dtype=np.float64)
+    scratch_feats = np.empty(_FEATURE_DIM, dtype=np.float64)
     return _search_fast_1l_nb(
         us, them, ep, depth, alpha, beta, discount,
         W_h, b_h, W_o, b_o,
@@ -550,7 +551,7 @@ def _simulate_one_1l(
     best_idx = np.empty(64, dtype=np.int64)
     move_scores = np.empty(64, dtype=np.float64)
     state_values = np.empty(max_plies, dtype=np.float64)
-    tmp_feats = np.empty(77, dtype=np.float64)
+    tmp_feats = np.empty(_FEATURE_DIM, dtype=np.float64)
     stack_depth = search_depth + 2 if search_depth > 1 else 2
     moves_stack = np.empty((stack_depth, 64, 3), dtype=np.uint64)
     is_undisc = discount == 1.0
@@ -1260,7 +1261,7 @@ def main() -> int:
 
     summary = {
         "run_name": args.run_name,
-        "arch": f"1layer_77_{model.hidden_dim}_1",
+        "arch": f"1layer_{_FEATURE_DIM}_{model.hidden_dim}_1",
         "search_depth": args.search_depth,
         "generations": args.generations,
         "games_per_generation": args.games,

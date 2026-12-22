@@ -90,7 +90,7 @@ def _command_for(
         "--model",
         str(model_path),
         "--time-limit",
-        f"{max(0.1, time_limit - 1.0):.3f}",
+        f"{max(0.1, min(3.0, time_limit - 1.0)):.3f}",
     ]
 
 
@@ -133,12 +133,16 @@ def play_match(
     *,
     max_plies: int = 200,
     quiet: bool = False,
+    startup_timeout: float | None = None,
 ) -> int:
     """Run one protocol match with per-line ``timeout`` enforcement.
 
     Returns ``1`` if White wins, ``2`` if Black wins, or ``-1`` on a timeout,
     illegal move, premature exit, or match-limit error.  ``max_plies`` caps
-    the game length and ``quiet`` suppresses per-move progress output.
+    the game length, ``quiet`` suppresses per-move progress output, and
+    ``startup_timeout`` optionally allows extra time for Black's initial gap
+    announcement and White's first reply (e.g. cold Numba compilation); it
+    defaults to ``timeout``.
     """
     white: subprocess.Popen[str] | None = None
     black: subprocess.Popen[str] | None = None
@@ -168,7 +172,8 @@ def play_match(
         black_lines = _LineReader(black)
         t0 = time.monotonic()
         gaps_line = black_lines.readline(
-            timeout, "Black gap choice"
+            timeout if startup_timeout is None else startup_timeout,
+            "Black gap choice",
         ).strip()
         gap_elapsed = time.monotonic() - t0
         gaps = gaps_line.lower()
@@ -195,8 +200,15 @@ def play_match(
                 game_over = True
                 break
             start = time.monotonic()
+            move_timeout = timeout
+            if (
+                moves_played == 0
+                and turn_white
+                and startup_timeout is not None
+            ):
+                move_timeout = startup_timeout
             line = reader.readline(
-                timeout,
+                move_timeout,
                 f"{'White' if turn_white else 'Black'} move",
             ).strip()
             elapsed = time.monotonic() - start
@@ -271,6 +283,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--white-command", default=None)
     parser.add_argument("--black-command", default=None)
     parser.add_argument("--timeout", type=float, default=5.0)
+    parser.add_argument(
+        "--startup-timeout",
+        type=float,
+        default=None,
+        help="optional timeout for Black gap and White first move (cold startups)",
+    )
     parser.add_argument("--max-plies", type=int, default=200)
     parser.add_argument("--quiet", action="store_true")
     return parser
@@ -285,6 +303,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_plies <= 0:
         print("run: max-plies must be positive", file=sys.stderr)
         return 2
+    if args.startup_timeout is not None and (
+        not math.isfinite(args.startup_timeout)
+        or args.startup_timeout <= 0.0
+    ):
+        print(
+            "run: startup-timeout must be a finite positive number",
+            file=sys.stderr,
+        )
+        return 2
+    startup_timeout = args.startup_timeout
+    if startup_timeout is None:
+        startup_timeout = max(args.timeout, 10.0)
     try:
         white_cmd = _command_for(
             "W", args.white_model, args.white_command, args.timeout
@@ -298,6 +328,7 @@ def main(argv: list[str] | None = None) -> int:
             args.timeout,
             max_plies=args.max_plies,
             quiet=args.quiet,
+            startup_timeout=startup_timeout,
         )
     except (OSError, ValueError) as exc:
         print(f"run: {exc}", file=sys.stderr)

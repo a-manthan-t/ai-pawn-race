@@ -1,0 +1,15 @@
+[
+  {
+    "a": "c3_features_v4",
+    "b": "old_c_replay_long",
+    "depth": 6,
+    "games": 128,
+    "a_wins": 74,
+    "b_wins": 54,
+    "draws": 0,
+    "a_win_pct": 57.8125,
+    "seconds": 44.67379745800281,
+    "ci95_lo": 49.15168871907951,
+    "ci95_hi": 66.01803009501255
+  }
+]

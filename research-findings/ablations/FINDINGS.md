@@ -1,5 +1,10 @@
 # d3_1layer Ablations and Promotion of `c_replay_long`
 
+> **Historical note:** this report began with the 77-feature v3/v2 models.
+> The current shipped `ai_model.json` is now `c3_features_v4` (84-feature v4
+> feature set, 54,532 bytes); the old 77-feature weights remain archived at
+> `research-findings/ablations/c_replay_long/model.json`.
+
 ## Scope
 
 Four ablations were fine-tuned from `research-findings/scale_2k/d3_1layer/model.json`
@@ -22,8 +27,9 @@ All used 40 games/generation, AdamW, `win_delay_penalty=0.0`, cosine LR
 | `c_replay_long` | 306.1 | 0.3571 | 0.3556 | 1,575,927 |
 | `d_d6_polish` | 409.6 | 0.4292 | 0.4092 | 53,209 |
 
-`c_replay_long` had the best strength/loss trade-off and was promoted to
-`ai_model.json` (50,084 bytes, version 2, hidden width 32).
+`c_replay_long` had the best strength/loss trade-off among the 77-feature
+runs and was promoted at that stage (50,084 bytes, version 2, hidden width
+32); it was later superseded by the 84-feature `c3_features_v4` model.
 
 ## Evaluation (Fixed Shipped-Settings Evaluator)
 
@@ -48,6 +54,25 @@ All comparisons above use the fixed evaluator. Earlier ad-hoc numbers
 produced before that fix and before the old shipped model was replaced are
 discarded. The retained closest prior v3 candidate, `d3_2layer`, is beaten
 57.0% by the promoted model.
+
+### Feature-v4 continuation (`c3_features_v4`)
+
+Implemented the v4 84-feature set from `research-findings/features_v4/`
+(repurposed duplicate slots 53/54/55 plus appended features 77–83) in
+`ai.py` and `train.py`, then ran 1,500 generations with the c_replay_long
+recipe from the previous 77→84 warm-start mapping (8 threads, seed 106):
+wall 183.8 s, 60,000 games, 1,584,086 fresh examples, final loss 0.3460,
+last-50 0.3436, 250-gen loss buckets `0.3886 → 0.3860 → 0.3799 → 0.3691 →
+0.3574 → 0.3488`.
+
+| Match | Result (A–B) | A Win % | 95% CI |
+| --- | ---: | ---: | --- |
+| `c3_features_v4` vs exact old 77-feature baseline | 74–54 | 57.8% | [49.2, 66.0] |
+| `c3_features_v4` vs unfurled 84-init baseline | 74–54 | 57.8% | [49.2, 66.0] |
+
+The exact old baseline was verified to match the old 77-feature model to
+0.0 max prediction difference by folding its duplicate weights into indices
+42/43/44. `c3_features_v4` was promoted to `ai_model.json`.
 
 ### Additional continuation (`c2_replay_long`)
 

@@ -3,12 +3,14 @@
 The model is a tiny MLP (version 3 with two hidden layers or version 2 with
 one) that maps a normalised position (``us``, ``them``, ``ep``) to the
 probability that the side to move wins, in ``[0, 1]``.  Move selection uses
-an iterative-deepening alpha-beta search (ten plies by default at play time,
-bounded by the move time limit) with principal-variation search, a per-game
+an iterative-deepening alpha-beta search without a depth cap at play time
+(bounded by the move time limit) with principal-variation search, a per-game
 transposition table, a move time limit, background pondering on the
 opponent's turn, and the network as the leaf evaluator; with
 ``search_depth=1`` it evaluates every legal successor position and picks the
-one with the highest win probability for the mover.
+one with the highest win probability for the mover.  When NumPy/Numba are
+installed, gameplay uses the built-in Numba-accelerated backend with the
+same persistent tables and cancellation.
 
 When playing Black, the AI also chooses the starting position from the 32
 canonical gap pairs with mirror averaging and a shared transposition table.
@@ -41,13 +43,12 @@ import pawnrace as pr
 
 DEFAULT_MODEL_PATH = Path(__file__).with_name("ai_model.json")
 DEFAULT_HIDDEN_DIM = 32
-FEATURE_DIM = 77
-DEFAULT_SEARCH_DEPTH = 10
+FEATURE_DIM = 84
+DEFAULT_SEARCH_DEPTH: int | None = None
 DEFAULT_GAP_SEARCH_DEPTH = 2
 DEFAULT_WIN_DELAY_PENALTY = 0.02
 DEFAULT_MOVE_TIME_LIMIT = 3.0
 DEFAULT_PONDER_MAX_DEPTH: int | None = None
-_UNBOUNDED_PONDER_DEPTH = 1 << 20
 
 Features = tuple[float, ...]
 
@@ -181,10 +182,20 @@ def position_features(us: int, them: int, ep: int) -> Features:
     opp_passed = 0
     own_max = 0
     opp_max = 0
+    own_max2 = 0
+    opp_max2 = 0
     own_race_min = 8
     opp_race_min = 8
     own_passed_min = 8
     opp_passed_min = 8
+    own_passed_clean = 0
+    opp_passed_clean = 0
+    own_best_attacked = 0
+    opp_best_attacked = 0
+    own_attacks = ((us & not_file_h) << 9) | ((us & not_file_a) << 7)
+    opp_attacks = ((them & not_file_a) >> 9) | ((them & not_file_h) >> 7)
+    own_attacked = us & opp_attacks
+    opp_attacked = them & own_attacks
 
     passed_ahead = _PASSED_AHEAD
     passed_behind = _PASSED_BEHIND
@@ -199,10 +210,15 @@ def position_features(us: int, them: int, ep: int) -> Features:
         progress = own_prog_tbl[square]
         own_progress += progress
         if progress > own_max:
+            own_max2 = own_max
             own_max = progress
+        elif progress > own_max2:
+            own_max2 = progress
         passed = not (them & passed_ahead[square])
         if passed:
             own_passed += 1
+        if bit & own_attacked and progress > own_best_attacked:
+            own_best_attacked = progress
         if not (occupied & above_same[square]):
             rank = square >> 3
             distance = 7 - rank
@@ -210,8 +226,10 @@ def position_features(us: int, them: int, ep: int) -> Features:
                 distance -= 1
             if distance < own_race_min:
                 own_race_min = distance
-            if passed and distance < own_passed_min:
-                own_passed_min = distance
+            if passed:
+                own_passed_clean += 1
+                if distance < own_passed_min:
+                    own_passed_min = distance
 
     bits = them
     while bits:
@@ -221,10 +239,15 @@ def position_features(us: int, them: int, ep: int) -> Features:
         progress = opp_prog_tbl[square]
         opp_progress += progress
         if progress > opp_max:
+            opp_max2 = opp_max
             opp_max = progress
+        elif progress > opp_max2:
+            opp_max2 = progress
         passed = not (us & passed_behind[square])
         if passed:
             opp_passed += 1
+        if bit & opp_attacked and progress > opp_best_attacked:
+            opp_best_attacked = progress
         if not (occupied & below_same[square]):
             rank = square >> 3
             distance = rank
@@ -232,16 +255,16 @@ def position_features(us: int, them: int, ep: int) -> Features:
                 distance -= 1
             if distance < opp_race_min:
                 opp_race_min = distance
-            if passed and distance < opp_passed_min:
-                opp_passed_min = distance
+            if passed:
+                opp_passed_clean += 1
+                if distance < opp_passed_min:
+                    opp_passed_min = distance
 
     occ_down = occupied >> 8
     occ_up = (occupied << 8) & full
     occ_down2 = occupied >> 16
     occ_up2 = (occupied << 16) & full
 
-    own_attacks = ((us & not_file_h) << 9) | ((us & not_file_a) << 7)
-    opp_attacks = ((them & not_file_a) >> 9) | ((them & not_file_h) >> 7)
     own_capturable = own_attacks & them
     opp_capturable = opp_attacks & us
     own_adv = us & ~occ_down
@@ -276,6 +299,23 @@ def position_features(us: int, them: int, ep: int) -> Features:
         if own_passed_min <= opp_passed_min and own_passed_min < 8
         else 0.0
     )
+    own_clear_race_wins = (
+        1.0
+        if own_race_min <= opp_race_min and own_race_min < 8
+        else 0.0
+    )
+    opp_capture_sources = (
+        ((us & not_file_a) << 7) | ((us & not_file_h) << 9)
+    ) & full
+    opp_immobile = ((them & occ_up) & ~opp_capture_sources).bit_count()
+    own_unstoppable = (
+        1.0 if _unstoppable_win_plies(us, them) > 0 else 0.0
+    )
+    opp_unstoppable = (
+        1.0
+        if _unstoppable_win_plies(pr.flip(them), pr.flip(us)) > 0
+        else 0.0
+    )
 
     features[32] = own_count * inv_7
     features[33] = opp_count * inv_7
@@ -298,9 +338,9 @@ def position_features(us: int, them: int, ep: int) -> Features:
     features[50] = (them & occ_up).bit_count() * inv_7
     features[51] = own_adv_c * inv_7
     features[52] = opp_adv_c * inv_7
-    features[53] = (us & rank_7 & ~occ_down).bit_count() * inv_7
-    features[54] = (them & rank_2 & ~occ_up).bit_count() * inv_7
-    features[55] = ep_flag
+    features[53] = own_unstoppable
+    features[54] = opp_unstoppable
+    features[55] = own_best_attacked * inv_6
     features[56] = own_race
     features[57] = opp_race
     features[58] = (opp_capturable & own_attacks).bit_count() * inv_7
@@ -322,6 +362,13 @@ def position_features(us: int, them: int, ep: int) -> Features:
     features[74] = opp_stacked * inv_8
     features[75] = own_isolated * inv_8
     features[76] = opp_isolated * inv_8
+    features[77] = own_max2 * inv_6
+    features[78] = opp_max2 * inv_6
+    features[79] = (them & (0xFF << 16)).bit_count() * inv_7
+    features[80] = own_clear_race_wins
+    features[81] = own_passed_clean * inv_7
+    features[82] = opp_immobile * inv_7
+    features[83] = opp_best_attacked * inv_6
     return tuple(features)
 
 
@@ -991,6 +1038,8 @@ def packed_inference_ok(
         return False
     if evaluate_position is not _DEFAULT_EVALUATE_POSITION:
         return False
+    if _unstoppable_win_plies is not _DEFAULT_UNSTOPPABLE_WIN_PLIES:
+        return False
     return True
 
 
@@ -1107,6 +1156,11 @@ def _validate_time_limit(value: object) -> None:
         valid = False
     if not valid:
         raise ValueError("time_limit must be a positive number or None")
+
+
+def _validate_optional_search_depth(value: object) -> None:
+    if value is not None:
+        _validate_search_depth(value)
 
 
 validate_search_depth = _validate_search_depth
@@ -1467,6 +1521,9 @@ def _unstoppable_win_plies(us: int, them: int) -> int:
     return 0
 
 
+_DEFAULT_UNSTOPPABLE_WIN_PLIES = _unstoppable_win_plies
+
+
 def _build_canonical_gap_pairs() -> tuple[tuple[str, str], ...]:
     pairs: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
@@ -1820,14 +1877,15 @@ def choose_move(
     *,
     rng: random.Random | None = None,
     epsilon: float = 0.0,
-    search_depth: int = DEFAULT_SEARCH_DEPTH,
+    search_depth: int | None = DEFAULT_SEARCH_DEPTH,
     win_delay_penalty: float = DEFAULT_WIN_DELAY_PENALTY,
     exact_endgame: bool = False,
     tt: _TTTable | None = None,
     hints: _TTHints | None = None,
     memo: _LeafMemo | None = None,
-    time_limit: float | None = None,
+    time_limit: float | None = DEFAULT_MOVE_TIME_LIMIT,
     stop_event: threading.Event | None = None,
+    numba_backend: object | None = None,
 ) -> pr.Move:
     """Pick the legal move with the highest estimated win probability.
 
@@ -1848,24 +1906,69 @@ def choose_move(
 
     ``tt``, ``hints`` and ``memo`` may be supplied to reuse search tables
     across moves of a game (the model and ``win_delay_penalty`` must remain
-    fixed while they are shared).  ``time_limit`` bounds the search in
-    seconds: iterative deepening stops before starting or finishing a depth
-    past the deadline and returns the best move from the last completed
-    depth.  ``stop_event`` cancels the search cooperatively when set.  The
-    ``time_limit`` and ``stop_event`` options apply to the deeper search
-    path; one-ply evaluation returns immediately without checking them.
+    fixed while they are shared).  ``search_depth=None`` (the default) runs
+    iterative deepening without a depth cap until ``time_limit`` expires or
+    ``stop_event`` is set.  ``time_limit`` bounds the search in seconds:
+    iterative deepening stops before starting or finishing a depth past the
+    deadline and returns the best move from the last completed depth
+    (default :data:`DEFAULT_MOVE_TIME_LIMIT`).  ``stop_event`` cancels the
+    search cooperatively when set.  The ``time_limit`` and ``stop_event``
+    options apply to the deeper search path; one-ply evaluation returns
+    immediately without checking them.  ``numba_backend`` optionally routes a
+    deterministic deeper search through :class:`NumbaPlayBackend`
+    (the Numba backend owns its own persistent tables, so supplied ``tt``,
+    ``hints`` and ``memo`` are used only on the pure-Python path).
 
     Raises:
         ValueError: If ``epsilon`` is outside ``[0, 1]``, ``search_depth``
-            is not a positive integer, ``win_delay_penalty`` is outside
-            ``[0, 1)``, ``time_limit`` is not a positive number or None, or
-            no legal move exists in the position.
+            is neither None nor a positive integer, ``win_delay_penalty`` is
+            outside ``[0, 1)``, ``time_limit`` is not a positive number or
+            None, unbounded search has neither a time limit nor a stop event,
+            or no legal move exists in the position.
     """
     _validate_epsilon(epsilon)
-    _validate_search_depth(search_depth)
+    _validate_optional_search_depth(search_depth)
     _validate_win_delay_penalty(win_delay_penalty)
     _validate_time_limit(time_limit)
+    if search_depth is None and time_limit is None and stop_event is None:
+        raise ValueError(
+            "unbounded search requires time_limit or stop_event"
+        )
     discount = 1.0 - win_delay_penalty
+    if (
+        numba_backend is not None
+        and rng is None
+        and epsilon == 0.0
+        and search_depth != 1
+        and packed_inference_ok(model)
+        and not (
+            exact_endgame
+            and us.bit_count() + them.bit_count()
+            <= EXACT_ENDGAME_MAX_PAWNS
+        )
+    ):
+        backend_discount = getattr(numba_backend, "discount", None)
+        if (
+            isinstance(backend_discount, (int, float))
+            and not isinstance(backend_discount, bool)
+            and abs(float(backend_discount) - discount) > 1e-12
+        ):
+            raise ValueError(
+                "numba_backend discount does not match win_delay_penalty"
+            )
+        backend_model = getattr(numba_backend, "model", None)
+        if isinstance(
+            backend_model, (ValueNetwork, OneLayerValueNetwork)
+        ) and backend_model is not model:
+            raise ValueError("numba_backend was built for a different model")
+        return numba_backend.choose_move(  # type: ignore[attr-defined]
+            us,
+            them,
+            ep,
+            max_depth=search_depth,
+            time_limit=time_limit,
+            stop_event=stop_event,
+        )
     if search_depth == 1:
         moves = pr.generate_moves(us, them, ep)
         if not moves:
@@ -1938,7 +2041,9 @@ def choose_move(
             memo = {}
         best_move = ordered[0]
         best_value = -1.0
-        for depth in range(1, search_depth + 1):
+        depth = 0
+        while search_depth is None or depth < search_depth:
+            depth += 1
             if control is not None:
                 try:
                     control.check()
@@ -2037,12 +2142,13 @@ def _run_ponder_search(
     model: Model,
     state: tuple[int, int, int],
     event: threading.Event,
-    search_depth: int,
+    search_depth: int | None,
     win_delay_penalty: float,
     exact_endgame: bool,
     tt: _TTTable,
     hints: _TTHints,
     memo: _LeafMemo,
+    numba_backend: object | None,
     table_lock: threading.Lock,
 ) -> None:
     """Run one cancellable background search without retaining the chooser."""
@@ -2059,12 +2165,796 @@ def _run_ponder_search(
                 tt=tt,
                 hints=hints,
                 memo=memo,
+                time_limit=None,
                 stop_event=event,
+                numba_backend=numba_backend,
             )
     except _SearchAborted:
         pass
     except Exception:
         traceback.print_exc(file=sys.stderr)
+
+
+try:
+    import numpy as _np
+    from numba import njit as _njit
+except Exception:  # pragma: no cover - optional acceleration
+    _np = None  # type: ignore[assignment]
+    _njit = None  # type: ignore[assignment]
+
+_NB_U64 = None
+_NB_U64_0 = None
+_NB_U64_1 = None
+_NB_RANK_8 = None
+_NB_TT_SIZE = 0
+_NB_PLAY_STACK_DEPTH = 132
+_NB_UNBOUNDED_DEPTH = 1 << 20
+_NB_FEATURE_DIM = FEATURE_DIM
+_NB_GEN_ORDERED = None
+_NB_APPLY_MOVE = None
+_NB_HAS_LEGAL_MOVE = None
+_NB_FILL_FEATURES = None
+_NB_CANONICAL_EP = None
+_NB_HAS_IMMEDIATE_WIN = None
+_NB_UNSTOPPABLE_WIN_PLIES = None
+_NB_CHILD_WINDOW = None
+_NB_TT_KEY = None
+_NB_ENCODE_MOVE = None
+_NB_MLP2_PREDICT = None
+_NB_HELPERS_READY = False
+
+
+def _ensure_numba_play_helpers() -> bool:
+    """Lazily bind the validated Numba helpers from :mod:`train`."""
+    global _NB_U64, _NB_U64_0, _NB_U64_1, _NB_RANK_8, _NB_TT_SIZE
+    global _NB_GEN_ORDERED, _NB_APPLY_MOVE, _NB_HAS_LEGAL_MOVE
+    global _NB_FILL_FEATURES, _NB_CANONICAL_EP, _NB_HAS_IMMEDIATE_WIN
+    global _NB_UNSTOPPABLE_WIN_PLIES, _NB_CHILD_WINDOW, _NB_TT_KEY
+    global _NB_ENCODE_MOVE, _NB_MLP2_PREDICT, _NB_HELPERS_READY
+    if _NB_HELPERS_READY:
+        return True
+    if _njit is None or _np is None:
+        return False
+    try:
+        import train as _train
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        return False
+    if not getattr(_train, "_HAS_NUMBA", False):
+        return False
+    try:
+        _NB_U64 = _train._U64
+        _NB_U64_0 = _train._U64_0
+        _NB_U64_1 = _train._U64_1
+        _NB_RANK_8 = _train._RANK_8
+        _NB_TT_SIZE = _train._TT_SIZE
+        _NB_GEN_ORDERED = _train._gen_ordered_nb
+        _NB_APPLY_MOVE = _train._apply_move_nb
+        _NB_HAS_LEGAL_MOVE = _train._has_legal_move_nb
+        _NB_FILL_FEATURES = _train._fill_features_nb
+        _NB_CANONICAL_EP = _train._canonical_ep_nb
+        _NB_HAS_IMMEDIATE_WIN = _train._has_immediate_win_nb
+        _NB_UNSTOPPABLE_WIN_PLIES = _train._unstoppable_win_plies_nb
+        _NB_CHILD_WINDOW = _train._child_window_nb
+        _NB_TT_KEY = _train._tt_key_nb
+        _NB_ENCODE_MOVE = _train._encode_move_nb
+        _NB_MLP2_PREDICT = _train._mlp_predict_buf_nb
+    except AttributeError:
+        traceback.print_exc(file=sys.stderr)
+        return False
+    _NB_HELPERS_READY = True
+    return True
+
+
+if _njit is not None:
+    @_njit(fastmath=True, cache=True)
+    def _NB_MLP1_PREDICT(feats, W_h, b_h, W_o, b_o):
+        h_dim = W_h.shape[0]
+        in_dim = W_h.shape[1]
+        logit = b_o
+        for j in range(h_dim):
+            total = b_h[j]
+            for i in range(in_dim):
+                total += W_h[j, i] * feats[i]
+            logit += W_o[j] * math.tanh(total)
+        if logit >= 0.0:
+            return 1.0 / (1.0 + math.exp(-logit))
+        exp_val = math.exp(logit)
+        return exp_val / (1.0 + exp_val)
+
+
+    @_njit(nogil=True, cache=True)
+    def _NB_SEARCH_ITER(
+        root_us,
+        root_them,
+        root_ep,
+        root_depth,
+        root_alpha,
+        root_beta,
+        discount,
+        is_2layer,
+        W_h,
+        b_h,
+        W_h2,
+        b_h2,
+        W_o,
+        b_o,
+        tt_keys,
+        tt_flags,
+        tt_values,
+        tt_moves,
+        hint_keys,
+        hint_moves,
+        control,
+        moves_stack,
+        scratch_feats,
+        scratch_h1,
+        f_us,
+        f_them,
+        f_ep,
+        f_depth,
+        f_alpha,
+        f_beta,
+        f_alpha_orig,
+        f_beta_orig,
+        f_best,
+        f_best_from,
+        f_best_to,
+        f_best_flags,
+        f_num_moves,
+        f_move_idx,
+        f_tt_key,
+        f_tt_index,
+        f_storable,
+        f_proven_lb,
+    ):
+        mask = _NB_U64(tt_keys.shape[0] - 1)
+        is_undisc = discount == 1.0
+        half_gap = 0.5 * (1.0 - discount)
+        f_us[0] = root_us
+        f_them[0] = root_them
+        f_ep[0] = root_ep
+        f_depth[0] = root_depth
+        f_alpha[0] = root_alpha
+        f_beta[0] = root_beta
+        sp = 0
+        have_child = False
+        child_value = 0.0
+        while True:
+            if control[0] != 0.0:
+                return -1.0
+            if not have_child:
+                us = f_us[sp]
+                them = f_them[sp]
+                ep = _NB_CANONICAL_EP(f_ep[sp], us)
+                depth = f_depth[sp]
+                alpha = f_alpha[sp]
+                beta = f_beta[sp]
+                result = 0.0
+                immediate = False
+                if us == _NB_U64_0:
+                    result = 0.0
+                    immediate = True
+                elif (
+                    them == _NB_U64_0
+                    and not _NB_HAS_LEGAL_MOVE(us, them, ep)
+                ):
+                    result = 0.0
+                    immediate = True
+                elif beta <= 0.0:
+                    result = 0.0
+                    immediate = True
+                elif alpha >= 1.0:
+                    result = 1.0
+                    immediate = True
+                elif them == _NB_U64_0 or _NB_HAS_IMMEDIATE_WIN(us, them):
+                    result = 1.0
+                    immediate = True
+                alpha_orig = alpha
+                beta_orig = beta
+                storable = (
+                    alpha_orig >= 0.0
+                    and beta_orig <= 1.0
+                    and alpha_orig < beta_orig
+                )
+                tt_key = _NB_TT_KEY(us, them, ep, depth, discount)
+                tt_index = _np.int64(tt_key & mask)
+                tt_move_code = _np.int32(-1)
+                if not immediate and tt_keys[tt_index] == tt_key:
+                    tt_move_code = tt_moves[tt_index]
+                    tt_flag = tt_flags[tt_index]
+                    tt_value = tt_values[tt_index]
+                    if tt_flag == _np.int8(0):
+                        result = tt_value
+                        immediate = True
+                    elif tt_flag == _np.int8(1):
+                        if tt_value >= beta:
+                            result = tt_value
+                            immediate = True
+                        elif tt_value > alpha:
+                            alpha = tt_value
+                    else:
+                        if tt_value <= alpha:
+                            result = tt_value
+                            immediate = True
+                        elif tt_value < beta:
+                            beta = tt_value
+                hint_key = _NB_TT_KEY(us, them, ep, 0, discount)
+                hint_index = _np.int64(hint_key & mask)
+                hint_move_code = _np.int32(-1)
+                if not immediate and hint_keys[hint_index] == hint_key:
+                    hint_move_code = hint_moves[hint_index]
+                proven_lb = 0.0
+                if not immediate:
+                    win_plies = _NB_UNSTOPPABLE_WIN_PLIES(us, them)
+                    if win_plies:
+                        if discount == 1.0:
+                            result = _NEXTAFTER_1
+                            immediate = True
+                        else:
+                            exponent = win_plies - 1 if win_plies > 1 else 0
+                            proven_lb = 0.5 * (1.0 + discount**exponent)
+                            if proven_lb >= beta:
+                                result = proven_lb
+                                immediate = True
+                            elif proven_lb > alpha:
+                                alpha = proven_lb
+                if not immediate and depth <= 0:
+                    if not _NB_HAS_LEGAL_MOVE(us, them, ep):
+                        result = 0.0
+                    else:
+                        _NB_FILL_FEATURES(us, them, ep, scratch_feats)
+                        if is_2layer:
+                            raw = _NB_MLP2_PREDICT(
+                                scratch_feats, scratch_h1,
+                                W_h, b_h, W_h2, b_h2, W_o, b_o,
+                            )
+                        else:
+                            raw = _NB_MLP1_PREDICT(
+                                scratch_feats, W_h, b_h, W_o, b_o
+                            )
+                        if raw < 1e-12:
+                            raw = 1e-12
+                        elif raw > _NEXTAFTER_1:
+                            raw = _NEXTAFTER_1
+                        if proven_lb > raw:
+                            result = proven_lb
+                        else:
+                            if storable:
+                                tt_keys[tt_index] = tt_key
+                                tt_flags[tt_index] = _np.int8(0)
+                                tt_values[tt_index] = raw
+                                tt_moves[tt_index] = _np.int32(-1)
+                            result = raw
+                    immediate = True
+                if immediate:
+                    if sp == 0:
+                        return result
+                    sp -= 1
+                    child_value = result
+                    have_child = True
+                    continue
+                moves_buf = moves_stack[sp + 1]
+                num_moves = _NB_GEN_ORDERED(us, them, ep, moves_buf)
+                if num_moves == 0:
+                    result = 0.0
+                    if sp == 0:
+                        return result
+                    sp -= 1
+                    child_value = result
+                    have_child = True
+                    continue
+                move_code = tt_move_code
+                if move_code < _np.int32(0):
+                    move_code = hint_move_code
+                if move_code >= _np.int32(0):
+                    code = int(move_code)
+                    target_from = _NB_U64_1 << _NB_U64(code & 63)
+                    target_to = _NB_U64_1 << _NB_U64((code >> 6) & 63)
+                    target_flags = _NB_U64((code >> 12) & 7)
+                    for reorder_idx in range(num_moves):
+                        if (
+                            moves_buf[reorder_idx, 0] == target_from
+                            and moves_buf[reorder_idx, 1] == target_to
+                            and moves_buf[reorder_idx, 2] == target_flags
+                        ):
+                            if reorder_idx != 0:
+                                for col in range(3):
+                                    tmp = moves_buf[0, col]
+                                    moves_buf[0, col] = moves_buf[
+                                        reorder_idx, col
+                                    ]
+                                    moves_buf[reorder_idx, col] = tmp
+                            break
+                f_alpha[sp] = alpha
+                f_beta[sp] = beta
+                f_alpha_orig[sp] = alpha_orig
+                f_beta_orig[sp] = beta_orig
+                f_best[sp] = 0.0
+                f_best_from[sp] = moves_buf[0, 0]
+                f_best_to[sp] = moves_buf[0, 1]
+                f_best_flags[sp] = moves_buf[0, 2]
+                f_num_moves[sp] = num_moves
+                f_move_idx[sp] = 0
+                f_tt_key[sp] = tt_key
+                f_tt_index[sp] = tt_index
+                f_storable[sp] = storable
+                f_proven_lb[sp] = proven_lb
+                # Descend into the first child.
+                from_bit = moves_buf[0, 0]
+                to_bit = moves_buf[0, 1]
+                flags = moves_buf[0, 2]
+                c_us, c_them, c_ep = _NB_APPLY_MOVE(
+                    us, them, ep, from_bit, to_bit, flags
+                )
+                low, high = _NB_CHILD_WINDOW(alpha, beta, discount)
+                sp += 1
+                f_us[sp] = c_us
+                f_them[sp] = c_them
+                f_ep[sp] = c_ep
+                f_depth[sp] = depth - 1
+                f_alpha[sp] = low
+                f_beta[sp] = high
+                have_child = False
+                continue
+            # A child search returned: fold its value into the parent frame ``sp``.
+            us = f_us[sp]
+            them = f_them[sp]
+            ep = _NB_CANONICAL_EP(f_ep[sp], us)
+            depth = f_depth[sp]
+            alpha = f_alpha[sp]
+            beta = f_beta[sp]
+            k = f_move_idx[sp]
+            moves_buf = moves_stack[sp + 1]
+            from_bit = moves_buf[k, 0]
+            to_bit = moves_buf[k, 1]
+            flags = moves_buf[k, 2]
+            c_us, c_them, c_ep = _NB_APPLY_MOVE(
+                us, them, ep, from_bit, to_bit, flags
+            )
+            if child_value < 0.0:
+                return -1.0
+            if child_value == 0.0 and not _NB_HAS_LEGAL_MOVE(
+                c_us, c_them, c_ep
+            ):
+                value = 1.0
+            else:
+                value = (
+                    1.0 - child_value
+                    if is_undisc
+                    else half_gap + discount * (1.0 - child_value)
+                )
+                if value > _NEXTAFTER_1:
+                    value = _NEXTAFTER_1
+            best = f_best[sp]
+            if value > best:
+                best = value
+                f_best[sp] = best
+                f_best_from[sp] = from_bit
+                f_best_to[sp] = to_bit
+                f_best_flags[sp] = flags
+            if value > alpha:
+                alpha = value
+                f_alpha[sp] = alpha
+            num_moves = f_num_moves[sp]
+            next_idx = k + 1
+            if alpha >= beta or best >= 1.0 or next_idx >= num_moves:
+                proof_clamped = False
+                proven_lb = f_proven_lb[sp]
+                if proven_lb > best:
+                    best = proven_lb
+                    proof_clamped = True
+                if f_storable[sp] != 0 and not proof_clamped:
+                    alpha_orig = f_alpha_orig[sp]
+                    beta_orig = f_beta_orig[sp]
+                    if best >= 1.0:
+                        tt_flag = _np.int8(0)
+                    elif best <= alpha_orig:
+                        tt_flag = _np.int8(2)
+                    elif best >= beta_orig:
+                        tt_flag = _np.int8(1)
+                    else:
+                        tt_flag = _np.int8(0)
+                    tt_index = f_tt_index[sp]
+                    tt_keys[tt_index] = f_tt_key[sp]
+                    tt_flags[tt_index] = tt_flag
+                    tt_values[tt_index] = best
+                    best_from = f_best_from[sp]
+                    best_to = f_best_to[sp]
+                    best_flags = f_best_flags[sp]
+                    move_code_out = _NB_ENCODE_MOVE(
+                        best_from, best_to, best_flags
+                    )
+                    tt_moves[tt_index] = move_code_out
+                    hint_key = _NB_TT_KEY(us, them, ep, 0, discount)
+                    hint_index = _np.int64(hint_key & mask)
+                    hint_keys[hint_index] = hint_key
+                    hint_moves[hint_index] = move_code_out
+                if sp == 0:
+                    return best
+                sp -= 1
+                child_value = best
+                have_child = True
+                continue
+            f_move_idx[sp] = next_idx
+            from_bit = moves_buf[next_idx, 0]
+            to_bit = moves_buf[next_idx, 1]
+            flags = moves_buf[next_idx, 2]
+            c_us, c_them, c_ep = _NB_APPLY_MOVE(
+                us, them, ep, from_bit, to_bit, flags
+            )
+            low, high = _NB_CHILD_WINDOW(alpha, beta, discount)
+            sp += 1
+            f_us[sp] = c_us
+            f_them[sp] = c_them
+            f_ep[sp] = c_ep
+            f_depth[sp] = depth - 1
+            f_alpha[sp] = low
+            f_beta[sp] = high
+            have_child = False
+
+
+    @_njit(nogil=True, cache=True)
+    def _NB_CHOOSE_PLAY(
+        us,
+        them,
+        ep,
+        max_depth,
+        discount,
+        is_2layer,
+        W_h,
+        b_h,
+        W_h2,
+        b_h2,
+        W_o,
+        b_o,
+        tt_keys,
+        tt_flags,
+        tt_values,
+        tt_moves,
+        hint_keys,
+        hint_moves,
+        control,
+        moves_stack,
+        tmp_feats,
+        scratch_h1,
+    ):
+        moves_buf = moves_stack[0]
+        num_moves = _NB_GEN_ORDERED(us, them, ep, moves_buf)
+        if num_moves == 0:
+            return _NB_U64_0, _NB_U64_0, _NB_U64_0, False, _np.int64(0)
+        best_from = moves_buf[0, 0]
+        best_to = moves_buf[0, 1]
+        best_flags = moves_buf[0, 2]
+        completed = _np.int64(0)
+        if control[0] != 0.0:
+            return best_from, best_to, best_flags, True, completed
+        max_stack = moves_stack.shape[0]
+        f_us = _np.empty(max_stack, dtype=_np.uint64)
+        f_them = _np.empty(max_stack, dtype=_np.uint64)
+        f_ep = _np.empty(max_stack, dtype=_np.uint64)
+        f_depth = _np.empty(max_stack, dtype=_np.int64)
+        f_alpha = _np.empty(max_stack, dtype=_np.float64)
+        f_beta = _np.empty(max_stack, dtype=_np.float64)
+        f_alpha_orig = _np.empty(max_stack, dtype=_np.float64)
+        f_beta_orig = _np.empty(max_stack, dtype=_np.float64)
+        f_best = _np.empty(max_stack, dtype=_np.float64)
+        f_best_from = _np.empty(max_stack, dtype=_np.uint64)
+        f_best_to = _np.empty(max_stack, dtype=_np.uint64)
+        f_best_flags = _np.empty(max_stack, dtype=_np.uint64)
+        f_num_moves = _np.empty(max_stack, dtype=_np.int64)
+        f_move_idx = _np.empty(max_stack, dtype=_np.int64)
+        f_tt_key = _np.empty(max_stack, dtype=_np.uint64)
+        f_tt_index = _np.empty(max_stack, dtype=_np.int64)
+        f_storable = _np.empty(max_stack, dtype=_np.int8)
+        f_proven_lb = _np.empty(max_stack, dtype=_np.float64)
+        is_undisc = discount == 1.0
+        half_gap = 0.5 * (1.0 - discount)
+        for depth in range(1, max_depth + 1):
+            if control[0] != 0.0:
+                break
+            alpha = 0.0
+            local_best = 0
+            local_value = -1.0
+            aborted = False
+            for k in range(num_moves):
+                if control[0] != 0.0:
+                    aborted = True
+                    break
+                from_bit = moves_buf[k, 0]
+                to_bit = moves_buf[k, 1]
+                flags = moves_buf[k, 2]
+                if to_bit & _NB_RANK_8:
+                    value = 1.0
+                else:
+                    c_us, c_them, c_ep = _NB_APPLY_MOVE(
+                        us, them, ep, from_bit, to_bit, flags
+                    )
+                    low, high = _NB_CHILD_WINDOW(alpha, 1.0, discount)
+                    opponent = _NB_SEARCH_ITER(
+                        c_us, c_them, c_ep, depth - 1, low, high, discount,
+                        is_2layer, W_h, b_h, W_h2, b_h2, W_o, b_o,
+                        tt_keys, tt_flags, tt_values, tt_moves,
+                        hint_keys, hint_moves, control,
+                        moves_stack, tmp_feats, scratch_h1,
+                        f_us, f_them, f_ep, f_depth, f_alpha, f_beta,
+                        f_alpha_orig, f_beta_orig, f_best, f_best_from,
+                        f_best_to, f_best_flags, f_num_moves, f_move_idx,
+                        f_tt_key, f_tt_index, f_storable, f_proven_lb,
+                    )
+                    if opponent < 0.0:
+                        aborted = True
+                        break
+                    if opponent == 0.0 and not _NB_HAS_LEGAL_MOVE(
+                        c_us, c_them, c_ep
+                    ):
+                        value = 1.0
+                    else:
+                        value = (
+                            1.0 - opponent
+                            if is_undisc
+                            else half_gap + discount * (1.0 - opponent)
+                        )
+                        if value > _NEXTAFTER_1:
+                            value = _NEXTAFTER_1
+                if value > local_value:
+                    local_value = value
+                    local_best = k
+                if value > alpha:
+                    alpha = value
+                if alpha >= 1.0:
+                    break
+            if aborted:
+                break
+            best_from = moves_buf[local_best, 0]
+            best_to = moves_buf[local_best, 1]
+            best_flags = moves_buf[local_best, 2]
+            completed = _np.int64(depth)
+            if local_value >= 1.0:
+                break
+            if local_best != 0:
+                for col in range(3):
+                    tmp = moves_buf[0, col]
+                    moves_buf[0, col] = moves_buf[local_best, col]
+                    moves_buf[local_best, col] = tmp
+        return best_from, best_to, best_flags, True, completed
+
+
+    class NumbaPlayBackend:
+        """Persistent Numba tables and cancellation plumbing for one chooser."""
+
+        def __init__(self, model: Model, *, discount: float) -> None:
+            """Allocate persistent tables and warm up the compiled kernels.
+
+            ``discount`` must be a finite number in ``(0, 1]``.  One backend is
+            intended for one serialized search stream (own turns and pondering are
+            coordinated by the owner's table lock); do not search it concurrently.
+            """
+            if not _ensure_numba_play_helpers():
+                raise RuntimeError("Numba play helpers are unavailable")
+            if isinstance(discount, bool) or not isinstance(
+                discount, (int, float)
+            ):
+                raise ValueError("discount must be a finite number in (0, 1]")
+            try:
+                valid_discount = math.isfinite(discount) and (
+                    0.0 < discount <= 1.0
+                )
+            except OverflowError:
+                valid_discount = False
+            if not valid_discount:
+                raise ValueError("discount must be a finite number in (0, 1]")
+            is_2layer = hasattr(model, "hidden2_weights")
+            if int(model.input_dim) != _NB_FEATURE_DIM:
+                raise ValueError(
+                    f"expected {_NB_FEATURE_DIM} features, got {model.input_dim}"
+                )
+            self.model = model
+            self.is_2layer = is_2layer
+            self.discount = float(discount)
+            self.W_h = _np.asarray(model.hidden_weights, dtype=_np.float64)
+            self.b_h = _np.asarray(model.hidden_bias, dtype=_np.float64)
+            if is_2layer:
+                self.W_h2 = _np.asarray(model.hidden2_weights, dtype=_np.float64)
+                self.b_h2 = _np.asarray(model.hidden2_bias, dtype=_np.float64)
+            else:
+                self.W_h2 = _np.zeros((1, 1), dtype=_np.float64)
+                self.b_h2 = _np.zeros(1, dtype=_np.float64)
+            self.W_o = _np.asarray(model.output_weights, dtype=_np.float64)
+            self.b_o = float(model.output_bias)
+            self.tt_keys = _np.zeros(_NB_TT_SIZE, dtype=_np.uint64)
+            self.tt_flags = _np.zeros(_NB_TT_SIZE, dtype=_np.int8)
+            self.tt_values = _np.zeros(_NB_TT_SIZE, dtype=_np.float64)
+            self.tt_moves = _np.full(_NB_TT_SIZE, -1, dtype=_np.int32)
+            self.hint_keys = _np.zeros(_NB_TT_SIZE, dtype=_np.uint64)
+            self.hint_moves = _np.full(_NB_TT_SIZE, -1, dtype=_np.int32)
+            self.moves_stack = _np.empty(
+                (_NB_PLAY_STACK_DEPTH, 64, 3), dtype=_np.uint64
+            )
+            self.tmp_feats = _np.empty(_NB_FEATURE_DIM, dtype=_np.float64)
+            self.scratch_h1 = _np.empty(
+                int(self.W_h.shape[0]), dtype=_np.float64
+            )
+            self.last_completed_depth = 0
+            self._warmup()
+
+        def _run_kernel(
+            self,
+            us: int,
+            them: int,
+            ep: int,
+            max_depth: int,
+            control: _np.ndarray,
+        ) -> tuple[tuple[int, int, int] | None, int]:
+            fb, tb, fl, ok, completed = _NB_CHOOSE_PLAY(
+                _NB_U64(us),
+                _NB_U64(them),
+                _NB_U64(ep),
+                _np.int64(max_depth),
+                _np.float64(self.discount),
+                self.is_2layer,
+                self.W_h,
+                self.b_h,
+                self.W_h2,
+                self.b_h2,
+                self.W_o,
+                self.b_o,
+                self.tt_keys,
+                self.tt_flags,
+                self.tt_values,
+                self.tt_moves,
+                self.hint_keys,
+                self.hint_moves,
+                control,
+                self.moves_stack,
+                self.tmp_feats,
+                self.scratch_h1,
+            )
+            completed_int = int(completed)
+            self.last_completed_depth = completed_int
+            if not ok:
+                return None, completed_int
+            return (int(fb), int(tb), int(fl)), completed_int
+
+        def _warmup(self) -> None:
+            control = _np.zeros(1, dtype=_np.float64)
+            control[0] = 1.0
+            self._run_kernel(1 << 8, 1 << 47, 0, 1, control)
+
+        def choose_move(
+            self,
+            us: int,
+            them: int,
+            ep: int,
+            *,
+            max_depth: int | None,
+            time_limit: float | None,
+            stop_event: threading.Event | None,
+        ) -> tuple[int, int, int]:
+            """Return the best legal move from the persistent Numba tables.
+
+            ``max_depth`` is ``None`` (unbounded iterative deepening) or a
+            positive integer; ``time_limit`` is ``None`` or a positive finite
+            number of seconds; ``stop_event`` optionally cancels cooperatively.
+            Sets ``last_completed_depth`` to the deepest completed iteration.
+
+            Raises:
+                ValueError: If an argument is invalid or no legal move exists.
+            """
+            if max_depth is not None and (
+                isinstance(max_depth, bool)
+                or not isinstance(max_depth, int)
+                or max_depth <= 0
+            ):
+                raise ValueError("max_depth must be None or a positive integer")
+            if time_limit is not None:
+                if isinstance(time_limit, bool) or not isinstance(
+                    time_limit, (int, float)
+                ):
+                    raise ValueError(
+                        "time_limit must be None or a positive finite number"
+                    )
+                try:
+                    valid_time_limit = (
+                        math.isfinite(time_limit) and time_limit > 0.0
+                    )
+                except OverflowError:
+                    valid_time_limit = False
+                if not valid_time_limit:
+                    raise ValueError(
+                        "time_limit must be None or a positive finite number"
+                    )
+            if max_depth is None and time_limit is None and stop_event is None:
+                raise ValueError(
+                    "unbounded search requires time_limit or stop_event"
+                )
+            if max_depth is None:
+                depth_limit = _NB_UNBOUNDED_DEPTH
+            else:
+                depth_limit = min(int(max_depth), _NB_UNBOUNDED_DEPTH)
+            control = _np.zeros(1, dtype=_np.float64)
+            watcher: threading.Thread | None = None
+            done = threading.Event()
+            if time_limit is not None or stop_event is not None:
+                if stop_event is not None and stop_event.is_set():
+                    control[0] = 1.0
+                else:
+                    deadline = (
+                        time.monotonic() + float(time_limit)
+                        if time_limit is not None
+                        else None
+                    )
+
+                    def watch() -> None:
+                        while not done.is_set():
+                            if (
+                                stop_event is not None
+                                and stop_event.is_set()
+                            ):
+                                control[0] = 1.0
+                                return
+                            if (
+                                deadline is not None
+                                and time.monotonic() >= deadline
+                            ):
+                                control[0] = 1.0
+                                return
+                            if stop_event is not None:
+                                if stop_event.wait(0.005):
+                                    control[0] = 1.0
+                                    return
+                            else:
+                                done.wait(0.005)
+
+                    watcher = threading.Thread(
+                        target=watch,
+                        name="pawnrace-stop-watch",
+                        daemon=True,
+                    )
+                    watcher.start()
+            try:
+                move, _completed = self._run_kernel(
+                    us, them, ep, depth_limit, control
+                )
+            finally:
+                done.set()
+                if watcher is not None:
+                    watcher.join(timeout=0.05)
+            if move is None:
+                raise ValueError("no legal moves available")
+            return move
+else:  # pragma: no cover - no Numba/NumPy installed
+    NumbaPlayBackend = None  # type: ignore[misc]
+
+
+
+
+def _make_numba_backend(
+    model: Model, discount: float
+) -> object | None:
+    """Return a persistent Numba play backend or ``None`` if unavailable."""
+    if NumbaPlayBackend is None or not _ensure_numba_play_helpers():
+        return None
+    try:
+        return NumbaPlayBackend(model, discount=discount)
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        return None
+
+
+def _init_numba_backend_thread(
+    model: Model,
+    discount: float,
+    holder: list[object | None],
+    ready: threading.Event,
+) -> None:
+    """Compile/allocate a Numba backend in the background."""
+    try:
+        holder[0] = _make_numba_backend(model, discount)
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+    finally:
+        ready.set()
 
 
 class _GameChooser:
@@ -2076,11 +2966,12 @@ class _GameChooser:
         *,
         rng: random.Random | None,
         epsilon: float,
-        search_depth: int,
+        search_depth: int | None,
         win_delay_penalty: float,
         time_limit: float | None,
         ponder: bool,
         ponder_max_depth: int | None,
+        use_numba: bool,
     ) -> None:
         self.model = model
         self.rng = rng
@@ -2093,11 +2984,44 @@ class _GameChooser:
         self.tt: _TTTable = {}
         self.hints: _TTHints = {}
         self.memo: _LeafMemo = {}
+        self.numba_backend: object | None = None
+        self._backend_holder: list[object | None] = [None]
+        self._backend_ready = threading.Event()
+        self._backend_thread: threading.Thread | None = None
+        if (
+            use_numba
+            and rng is None
+            and epsilon == 0.0
+            and search_depth != 1
+            and packed_inference_ok(model)
+        ):
+            self._backend_thread = threading.Thread(
+                target=_init_numba_backend_thread,
+                args=(
+                    model,
+                    1.0 - win_delay_penalty,
+                    self._backend_holder,
+                    self._backend_ready,
+                ),
+                name="pawnrace-numba-init",
+                daemon=True,
+            )
+            self._backend_thread.start()
+            self._backend_ready.wait(0.5)
+            self._refresh_numba_backend()
         self._lifecycle_lock = threading.Lock()
         self._table_lock = threading.Lock()
         self._stop_event: threading.Event | None = None
         self._thread: threading.Thread | None = None
         self._closed = False
+
+    def _refresh_numba_backend(self) -> None:
+        if (
+            self.numba_backend is None
+            and self._backend_thread is not None
+            and not self._backend_thread.is_alive()
+        ):
+            self.numba_backend = self._backend_holder[0]
 
     def _stop_ponder_locked(self) -> None:
         event = self._stop_event
@@ -2142,7 +3066,16 @@ class _GameChooser:
 
     def start_pondering(self, state: tuple[int, int, int]) -> None:
         """Start (or restart) background pondering from ``state``."""
-        if not self.ponder or self.search_depth <= 1:
+        self._refresh_numba_backend()
+        if not self.ponder or self.search_depth == 1:
+            return
+        if (
+            self._backend_thread is not None
+            and self._backend_thread.is_alive()
+            and self.numba_backend is None
+        ):
+            # Let cold Numba compilation finish without GIL/CPU contention
+            # from pure-Python pondering; pondering resumes once it is ready.
             return
         with self._lifecycle_lock:
             if self._closed:
@@ -2150,7 +3083,9 @@ class _GameChooser:
             self._stop_ponder_locked()
             event = threading.Event()
             if self.ponder_max_depth is None:
-                ponder_depth = _UNBOUNDED_PONDER_DEPTH
+                ponder_depth = None
+            elif self.search_depth is None:
+                ponder_depth = self.ponder_max_depth
             else:
                 ponder_depth = max(
                     self.search_depth, self.ponder_max_depth
@@ -2163,10 +3098,14 @@ class _GameChooser:
                     event,
                     ponder_depth,
                     self.win_delay_penalty,
-                    self.search_depth > 1,
+                    (
+                        self.search_depth is None
+                        or self.search_depth > 1
+                    ),
                     self.tt,
                     self.hints,
                     self.memo,
+                    self.numba_backend,
                     self._table_lock,
                 ),
                 name="pawnrace-ponder",
@@ -2177,6 +3116,7 @@ class _GameChooser:
             thread.start()
 
     def __call__(self, us: int, them: int, ep: int) -> pr.Move:
+        self._refresh_numba_backend()
         start = time.monotonic()
         self._stop_ponder()
         time_limit = self.time_limit
@@ -2193,11 +3133,14 @@ class _GameChooser:
                 epsilon=self.epsilon,
                 search_depth=self.search_depth,
                 win_delay_penalty=self.win_delay_penalty,
-                exact_endgame=(self.search_depth > 1),
+                exact_endgame=(
+                    self.search_depth is None or self.search_depth > 1
+                ),
                 tt=self.tt,
                 hints=self.hints,
                 memo=self.memo,
                 time_limit=time_limit,
+                numba_backend=self.numba_backend,
             )
         if self.ponder and not (move[1] & pr.RANK_8):
             child = pr.make_child(us, them, ep, move)
@@ -2211,36 +3154,49 @@ def make_chooser(
     *,
     rng: random.Random | None = None,
     epsilon: float = 0.0,
-    search_depth: int = DEFAULT_SEARCH_DEPTH,
+    search_depth: int | None = DEFAULT_SEARCH_DEPTH,
     win_delay_penalty: float = DEFAULT_WIN_DELAY_PENALTY,
     time_limit: float | None = DEFAULT_MOVE_TIME_LIMIT,
     ponder: bool = True,
     ponder_max_depth: int | None = DEFAULT_PONDER_MAX_DEPTH,
+    use_numba: bool = True,
 ) -> pr.MoveChooser:
     """Return a per-game ``pawnrace.play_game`` callback backed by ``model``.
 
     The returned chooser keeps its transposition table, move hints and leaf
     memo across all moves of a game, stops any background pondering before
     each own move, and starts pondering on the opponent's turn after each
-    move.  ``rng``, ``epsilon``, ``search_depth``, ``win_delay_penalty`` and
+    move using the same tables (the Numba backend's arrays when active).
+    ``rng``, ``epsilon``, ``search_depth``, ``win_delay_penalty`` and
     ``time_limit`` are forwarded to :func:`choose_move`; exact endgame solving
-    is enabled automatically when ``search_depth > 1``.  ``time_limit`` bounds
-    each own-turn search (default :data:`DEFAULT_MOVE_TIME_LIMIT`) except at
-    ``search_depth == 1``, where the one-ply evaluation returns immediately.
+    is enabled automatically when ``search_depth`` is None or greater than 1.
+    ``time_limit`` bounds each own-turn search (default
+    :data:`DEFAULT_MOVE_TIME_LIMIT`) except at ``search_depth == 1``, where
+    the one-ply evaluation returns immediately.  ``search_depth=None`` (the
+    default) runs iterative deepening without a depth cap until the move time
+    limit expires and therefore requires a finite ``time_limit``.
     ``ponder_max_depth`` optionally caps background iterative deepening; by
     default (``None``) pondering keeps deepening until cancelled or stopped.
-    With ``ponder=False`` no background thread starts.  Use the returned
-    chooser as a context manager or call ``close()`` to stop pondering when
-    the game ends.  Invalid values raise ``ValueError`` immediately.
+    With ``ponder=False`` no background thread starts.  ``use_numba`` enables
+    the optional Numba backend when available and the model is not patched.
+    Use the returned chooser as a context manager or call ``close()`` to stop
+    pondering when the game ends.  Invalid values raise ``ValueError``
+    immediately.
     """
-    _validate_search_depth(search_depth)
+    _validate_optional_search_depth(search_depth)
     _validate_win_delay_penalty(win_delay_penalty)
     _validate_epsilon(epsilon)
     _validate_time_limit(time_limit)
+    if search_depth is None and time_limit is None:
+        raise ValueError(
+            "search_depth=None requires a finite move time_limit"
+        )
     if ponder_max_depth is not None:
         _validate_search_depth(ponder_max_depth)
     if not isinstance(ponder, bool):
         raise ValueError("ponder must be a boolean")
+    if not isinstance(use_numba, bool):
+        raise ValueError("use_numba must be a boolean")
     return _GameChooser(
         model,
         rng=rng,
@@ -2250,6 +3206,7 @@ def make_chooser(
         time_limit=time_limit,
         ponder=ponder,
         ponder_max_depth=ponder_max_depth,
+        use_numba=use_numba,
     )
 
 
@@ -2529,6 +3486,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="disable background pondering on the opponent's turn",
     )
+    play_parser.add_argument(
+        "--no-numba",
+        action="store_true",
+        help="disable the optional Numba gameplay search backend",
+    )
     return parser
 
 
@@ -2543,6 +3505,7 @@ def main(argv: list[str] | None = None) -> int:
             model,
             time_limit=args.time_limit,
             ponder=not args.no_ponder,
+            use_numba=not args.no_numba,
         )
         gap_chooser = make_gap_chooser(model)
 

@@ -84,15 +84,12 @@ class FeatureAndModelTest(unittest.TestCase):
         child_features = ai.position_features(*child)
         # No White pawn attacks d3, so the uncapturable EP target is cleared.
         self.assertEqual(child_features[44], 0.0)
-        self.assertEqual(child_features[55], 0.0)
 
         # A White e5 pawn can capture en passant on d6 after Black d7-d5.
         ep_state = (1 << 36, 1 << 35, 1 << 43)
-        self.assertEqual(ai.position_features(*ep_state)[55], 1.0)
         self.assertEqual(ai.position_features(*ep_state)[44], 1.0)
         # With the en passant target on c6, e5 cannot capture.
         no_capture = ai.position_features(1 << 36, 1 << 35, 1 << 42)
-        self.assertEqual(no_capture[55], 0.0)
         self.assertEqual(no_capture[44], 0.0)
 
     def test_tactical_feature_semantics(self) -> None:
@@ -136,10 +133,12 @@ class FeatureAndModelTest(unittest.TestCase):
         self.assertAlmostEqual(open_double[56], 1.0 / 6.0)
         self.assertAlmostEqual(open_double[57], 1.0 / 6.0)
 
-        # a7 is a promotion-ready pawn.
+        # a7 is a promotion-ready pawn and an unstoppable passer.
         ready = ai.position_features(1 << 48, 1 << 55, 0)
-        self.assertAlmostEqual(ready[53], 1.0 / 7.0)
-        self.assertAlmostEqual(ready[54], 0.0)
+        self.assertAlmostEqual(ready[42], 1.0 / 7.0)
+        self.assertAlmostEqual(ready[43], 0.0)
+        self.assertEqual(ready[53], 1.0)
+        self.assertAlmostEqual(ready[55], 0.0)
 
     def test_race_and_structure_features(self) -> None:
         # White b6+d2 vs Black h7: own clear-path distance 2, opp 5.
@@ -160,8 +159,10 @@ class FeatureAndModelTest(unittest.TestCase):
     def test_tactical_feature_positive_cases_and_edge_files(self) -> None:
         # Black b2 pawn is promotion-ready; White h7 pawn is too.
         ready = ai.position_features(1 << 55, 1 << 9, 0)
-        self.assertAlmostEqual(ready[53], 1.0 / 7.0)
-        self.assertAlmostEqual(ready[54], 1.0 / 7.0)
+        self.assertAlmostEqual(ready[42], 1.0 / 7.0)
+        self.assertAlmostEqual(ready[43], 1.0 / 7.0)
+        self.assertEqual(ready[53], 1.0)
+        self.assertEqual(ready[54], 1.0)
 
         # b4 is attacked by c5 and defended by c3: a trade, not hanging.
         trade = ai.position_features((1 << 25) | (1 << 18), 1 << 34, 0)
@@ -180,11 +181,49 @@ class FeatureAndModelTest(unittest.TestCase):
         # En passant on the a-file (a6) from b5 and on the b-file (b6)
         # from a5 must not wrap around the edge of the board.
         ep_a6 = ai.position_features(1 << 33, 1 << 32, 1 << 40)
-        self.assertEqual(ep_a6[55], 1.0)
+        self.assertEqual(ep_a6[44], 1.0)
         ep_b6 = ai.position_features(1 << 32, 1 << 33, 1 << 41)
-        self.assertEqual(ep_b6[55], 1.0)
+        self.assertEqual(ep_b6[44], 1.0)
         no_ep = ai.position_features(1 << 33, 1 << 32, 0)
-        self.assertEqual(no_ep[55], 0.0)
+        self.assertEqual(no_ep[44], 0.0)
+
+    def test_v4_replacement_and_appended_features(self) -> None:
+        # b4 and c5 attack each other: best attacked progress is 2/6 both ways.
+        attacked = ai.position_features(1 << 25, 1 << 34, 0)
+        self.assertAlmostEqual(attacked[55], 2.0 / 6.0)
+        self.assertAlmostEqual(attacked[83], 2.0 / 6.0)
+
+        # Own unstoppable / opponent unstoppable flags.
+        own_unstop = ai.position_features(1 << 8, 1 << 47, 0)
+        self.assertEqual(own_unstop[53], 1.0)
+        opp_unstop = ai.position_features(1 << 8, 1 << 15, 0)
+        self.assertEqual(opp_unstop[54], 1.0)
+
+        # Second-most-advanced own pawn (a4 progress 2, b3 progress 1).
+        second = ai.position_features((1 << 24) | (1 << 17), 0, 0)
+        self.assertAlmostEqual(second[38], 2.0 / 6.0)
+        self.assertAlmostEqual(second[77], 1.0 / 6.0)
+
+        # Opponent pawn on rank index 2 (two moves from promotion).
+        two_away = ai.position_features(0, 1 << 17, 0)
+        self.assertAlmostEqual(two_away[79], 1.0 / 7.0)
+
+        # Stacked own pawn blocks clean-passer status for the rear pawn.
+        stacked = ai.position_features((1 << 8) | (1 << 24), 0, 0)
+        self.assertAlmostEqual(stacked[40], 2.0 / 7.0)
+        self.assertAlmostEqual(stacked[81], 1.0 / 7.0)
+
+        # Blocked opponent pawn with no capture is immobile.
+        immobile = ai.position_features(1 << 8, 1 << 16, 0)
+        self.assertAlmostEqual(immobile[82], 1.0 / 7.0)
+
+        # Clear-file race flag mirrors the passed race signal when no blockers.
+        race = ai.position_features(
+            (1 << 41) | (1 << 11), 1 << 55, 0
+        )
+        self.assertAlmostEqual(race[64], 2.0 / 7.0)
+        self.assertAlmostEqual(race[65], 5.0 / 7.0)
+        self.assertEqual(race[80], 1.0)
 
     def test_one_layer_model_roundtrip_and_packed_parity(self) -> None:
         model = ai.OneLayerValueNetwork.create(hidden_dim=8, seed=201)
@@ -268,6 +307,377 @@ class FeatureAndModelTest(unittest.TestCase):
                         time_limit=bad,  # type: ignore[arg-type]
                     )
 
+    def test_unbounded_search_uses_time_limit_and_falls_back(self) -> None:
+        model = ai.ValueNetwork.load(
+            Path(ai.__file__).with_name("ai_model.json")
+        )
+        state = pr.initial_position("a", "a")
+        moves = pr.generate_moves(*state)
+        start = time.monotonic()
+        move = ai.choose_move(
+            model, *state, search_depth=None, time_limit=0.05
+        )
+        self.assertLess(time.monotonic() - start, 0.5)
+        self.assertIn(move, moves)
+
+    def test_numba_play_backend_matches_pure_and_cancels(self) -> None:
+        if ai.NumbaPlayBackend is None:
+            self.skipTest("Numba is not available")
+        model = ai.ValueNetwork.load(
+            Path(ai.__file__).with_name("ai_model.json")
+        )
+        backend = ai.NumbaPlayBackend(model, discount=0.98)
+        state = pr.initial_position("c", "f")
+        move = backend.choose_move(
+            *state, max_depth=2, time_limit=None, stop_event=None
+        )
+        pure = ai.choose_move(
+            model,
+            *state,
+            search_depth=2,
+            win_delay_penalty=0.02,
+            exact_endgame=False,
+            time_limit=None,
+        )
+        self.assertEqual(move, pure)
+        self.assertIn(move, pr.generate_moves(*state))
+        for model_case in (
+            ai.ValueNetwork.create(hidden_dim=8, seed=206),
+            ai.OneLayerValueNetwork.create(hidden_dim=8, seed=207),
+        ):
+            case_backend = ai.NumbaPlayBackend(
+                model_case, discount=0.98
+            )
+            case_move = case_backend.choose_move(
+                *state, max_depth=3, time_limit=None, stop_event=None
+            )
+            case_pure = ai.choose_move(
+                model_case,
+                *state,
+                search_depth=3,
+                win_delay_penalty=0.02,
+                exact_endgame=False,
+                time_limit=None,
+            )
+            self.assertEqual(case_move, case_pure)
+        repeated = backend.choose_move(
+            *state, max_depth=3, time_limit=None, stop_event=None
+        )
+        self.assertIn(repeated, pr.generate_moves(*state))
+        start = time.monotonic()
+        move = backend.choose_move(
+            *state, max_depth=None, time_limit=0.1, stop_event=None
+        )
+        self.assertLess(time.monotonic() - start, 0.5)
+        self.assertIn(move, pr.generate_moves(*state))
+        self.assertGreaterEqual(backend.last_completed_depth, 1)
+        chooser = ai.make_chooser(
+            model, search_depth=2, time_limit=0.5, ponder=False
+        )
+        self.addCleanup(chooser.close)
+        self.assertIsNotNone(chooser.numba_backend)
+        self.assertIn(chooser(*state), pr.generate_moves(*state))
+        stop = threading.Event()
+        stopper = threading.Timer(0.05, stop.set)
+        stopper.start()
+        start = time.monotonic()
+        move = backend.choose_move(
+            *state,
+            max_depth=None,
+            time_limit=None,
+            stop_event=stop,
+        )
+        stopper.cancel()
+        self.assertLess(time.monotonic() - start, 1.0)
+        self.assertIn(move, pr.generate_moves(*state))
+
+    def test_numba_dispatch_exclusions(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=2, seed=205)
+        state = pr.initial_position("a", "a")
+        legal = pr.generate_moves(*state)
+        backend = mock.Mock()
+        backend.choose_move.return_value = legal[0]
+        ai.choose_move(
+            model,
+            *state,
+            rng=random.Random(1),
+            search_depth=2,
+            time_limit=0.1,
+            numba_backend=backend,
+        )
+        backend.choose_move.assert_not_called()
+        ai.choose_move(
+            model,
+            *state,
+            epsilon=1.0,
+            search_depth=2,
+            time_limit=0.1,
+            numba_backend=backend,
+        )
+        backend.choose_move.assert_not_called()
+        ai.choose_move(
+            model,
+            *state,
+            search_depth=1,
+            time_limit=0.1,
+            numba_backend=backend,
+        )
+        backend.choose_move.assert_not_called()
+        with mock.patch.object(ai, "_model_value", return_value=0.5):
+            ai.choose_move(
+                model,
+                *state,
+                search_depth=2,
+                time_limit=0.1,
+                numba_backend=backend,
+            )
+        backend.choose_move.assert_not_called()
+        move = ai.choose_move(
+            model,
+            *state,
+            search_depth=2,
+            time_limit=0.1,
+            numba_backend=backend,
+        )
+        self.assertEqual(move, legal[0])
+        backend.choose_move.assert_called_once_with(
+            *state,
+            max_depth=2,
+            time_limit=0.1,
+            stop_event=None,
+        )
+
+    def test_unbounded_and_backend_validation(self) -> None:
+        model = ai.ValueNetwork.load(
+            Path(ai.__file__).with_name("ai_model.json")
+        )
+        state = pr.initial_position("a", "a")
+        with self.assertRaises(ValueError):
+            ai.choose_move(
+                model, *state, search_depth=None, time_limit=None
+            )
+        with self.assertRaises(ValueError):
+            ai.make_chooser(model, search_depth=None, time_limit=None)
+        chooser_d1 = ai.make_chooser(
+            model, search_depth=1, ponder=False
+        )
+        self.addCleanup(chooser_d1.close)
+        self.assertIsNone(chooser_d1.numba_backend)
+        if ai.NumbaPlayBackend is not None:
+            for bad in (0.0, -0.1, float("nan"), 1.5, True):
+                with self.subTest(discount=bad):
+                    with self.assertRaises(ValueError):
+                        ai.NumbaPlayBackend(model, discount=bad)
+            backend = ai.NumbaPlayBackend(model, discount=0.98)
+            for bad in (0, -1, True, 1.5):
+                with self.subTest(max_depth=bad):
+                    with self.assertRaises(ValueError):
+                        backend.choose_move(
+                            *state,
+                            max_depth=bad,  # type: ignore[arg-type]
+                            time_limit=None,
+                            stop_event=None,
+                        )
+            for bad in (0.0, -1.0, float("nan"), True):
+                with self.subTest(time_limit=bad):
+                    with self.assertRaises(ValueError):
+                        backend.choose_move(
+                            *state,
+                            max_depth=2,
+                            time_limit=bad,  # type: ignore[arg-type]
+                            stop_event=None,
+                        )
+        with mock.patch.object(ai, "NumbaPlayBackend", None):
+            self.assertIsNone(ai._make_numba_backend(model, 0.98))
+        with mock.patch.object(
+            ai,
+            "NumbaPlayBackend",
+            side_effect=RuntimeError("compile failed"),
+        ):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertIsNone(ai._make_numba_backend(model, 0.98))
+
+    def test_numba_backend_edge_validations(self) -> None:
+        if ai.NumbaPlayBackend is None:
+            self.skipTest("Numba is not available")
+        model = ai.ValueNetwork.create(hidden_dim=4, seed=208)
+        state = pr.initial_position("c", "f")
+        legal = pr.generate_moves(*state)
+        backend = ai.NumbaPlayBackend(model, discount=0.98)
+        with self.assertRaises(ValueError):
+            ai.choose_move(
+                model,
+                *state,
+                search_depth=2,
+                win_delay_penalty=0.5,
+                exact_endgame=False,
+                time_limit=0.1,
+                numba_backend=backend,
+            )
+        other_model = ai.ValueNetwork.create(hidden_dim=4, seed=209)
+        with self.assertRaises(ValueError):
+            ai.choose_move(
+                other_model,
+                *state,
+                search_depth=2,
+                win_delay_penalty=0.02,
+                exact_endgame=False,
+                time_limit=0.1,
+                numba_backend=backend,
+            )
+        with self.assertRaises(ValueError):
+            backend.choose_move(
+                *state,
+                max_depth=None,
+                time_limit=None,
+                stop_event=None,
+            )
+        start = time.monotonic()
+        move = ai.choose_move(
+            model,
+            *state,
+            search_depth=10**19,
+            time_limit=0.05,
+            numba_backend=backend,
+        )
+        self.assertLess(time.monotonic() - start, 0.5)
+        self.assertIn(move, legal)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            move = backend.choose_move(
+                *state,
+                max_depth=1,
+                time_limit=1e10,
+                stop_event=None,
+            )
+            time.sleep(0.02)
+        self.assertIn(move, legal)
+        self.assertEqual(err.getvalue(), "")
+
+    def test_async_numba_init_falls_back_then_refreshes(self) -> None:
+        model = ai.ValueNetwork.load(
+            Path(ai.__file__).with_name("ai_model.json")
+        )
+        state = pr.initial_position("a", "a")
+        legal = pr.generate_moves(*state)
+        release = threading.Event()
+        sentinel = object()
+
+        def slow_init(model_arg: object, discount: float) -> object:
+            release.wait(2.0)
+            return sentinel
+
+        with mock.patch.object(
+            ai, "_make_numba_backend", side_effect=slow_init
+        ):
+            start = time.monotonic()
+            chooser = ai.make_chooser(
+                model, search_depth=2, time_limit=0.2, ponder=False
+            )
+            self.addCleanup(chooser.close)
+            self.assertLess(time.monotonic() - start, 1.0)
+            self.assertIsNone(chooser.numba_backend)
+            move = chooser(*state)
+            self.assertIn(move, legal)
+            release.set()
+            self.assertIsNotNone(chooser._backend_thread)
+            chooser._backend_thread.join(timeout=1.0)
+            chooser._refresh_numba_backend()
+            self.assertIs(chooser.numba_backend, sentinel)
+
+    def test_broken_optional_numba_import_falls_back(self) -> None:
+        import os
+        import subprocess
+        import sys
+
+        repo = Path(ai.__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory) / "numba"
+            fake.mkdir()
+            (fake / "__init__.py").write_text(
+                "raise OSError('broken numba shared library')\n",
+                encoding="utf-8",
+            )
+            env = {
+                **os.environ,
+                "PYTHONPATH": f"{directory}{os.pathsep}{repo}",
+            }
+            script = (
+                "import sys\n"
+                "import ai, pawnrace as pr\n"
+                "assert ai.NumbaPlayBackend is None\n"
+                "m = ai.ValueNetwork.load('ai_model.json')\n"
+                "s = pr.initial_position('a', 'a')\n"
+                "mv = ai.choose_move(m, *s, search_depth=2, time_limit=0.2)\n"
+                "assert mv in pr.generate_moves(*s)\n"
+                "print('ok')\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=str(repo),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "ok")
+
+    def test_ponder_forwards_numba_backend_and_no_time_limit(self) -> None:
+        model = ai.ValueNetwork.load(
+            Path(ai.__file__).with_name("ai_model.json")
+        )
+        state = pr.initial_position("a", "a")
+        move = pr.generate_moves(*state)[0]
+        sentinel = object()
+        with mock.patch.object(
+            ai, "_make_numba_backend", return_value=sentinel
+        ):
+            chooser = ai.make_chooser(
+                model, search_depth=2, time_limit=0.5, ponder=True
+            )
+        self.addCleanup(chooser.close)
+        self.assertIs(chooser.numba_backend, sentinel)
+        calls: list[dict[str, object]] = []
+        ponder_started = threading.Event()
+
+        def fake_choose_move(
+            model_arg: object,
+            us: int,
+            them: int,
+            ep: int,
+            **kwargs: object,
+        ) -> pr.Move:
+            calls.append(kwargs)
+            stop_event = kwargs.get("stop_event")
+            if stop_event is not None:
+                ponder_started.set()
+                self.assertTrue(stop_event.wait(2.0))
+                raise ai._SearchAborted
+            return move
+
+        with mock.patch.object(
+            ai, "choose_move", side_effect=fake_choose_move
+        ):
+            self.assertEqual(chooser(*state), move)
+            self.assertTrue(ponder_started.wait(2.0))
+            chooser.close()
+        main_calls = [
+            kwargs for kwargs in calls if kwargs.get("stop_event") is None
+        ]
+        ponder_calls = [
+            kwargs for kwargs in calls if kwargs.get("stop_event") is not None
+        ]
+        self.assertEqual(len(main_calls), 1)
+        self.assertEqual(len(ponder_calls), 1)
+        self.assertIs(
+            main_calls[0]["numba_backend"], chooser.numba_backend
+        )
+        self.assertIs(
+            ponder_calls[0]["numba_backend"], chooser.numba_backend
+        )
+        self.assertIsNone(ponder_calls[0]["time_limit"])
+
     def test_make_chooser_reuses_tables_and_pondering_stops(self) -> None:
         model = ai.ValueNetwork.create(hidden_dim=2, seed=203)
         state = pr.initial_position("a", "a")
@@ -278,6 +688,7 @@ class FeatureAndModelTest(unittest.TestCase):
             time_limit=0.5,
             ponder=True,
             ponder_max_depth=2,
+            use_numba=False,
         )
         self.addCleanup(chooser.close)
         calls: list[dict[str, object]] = []
@@ -751,7 +1162,7 @@ class FeatureAndModelTest(unittest.TestCase):
         self.assertEqual(memo[state], first)
 
     def test_search_depth_validation_and_forwarding(self) -> None:
-        self.assertEqual(ai.DEFAULT_SEARCH_DEPTH, 10)
+        self.assertIsNone(ai.DEFAULT_SEARCH_DEPTH)
         model = ai.ValueNetwork.create(hidden_dim=4, seed=132)
         state = pr.initial_position("a", "a")
         move = pr.generate_moves(*state)[0]
@@ -764,7 +1175,6 @@ class FeatureAndModelTest(unittest.TestCase):
             True,
             False,
             "4",
-            None,
         ]
         for depth in bad_depths:
             with self.subTest(search_depth=depth):
@@ -778,7 +1188,7 @@ class FeatureAndModelTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 factory(model, search_depth=0)
         with mock.patch.object(ai, "choose_move", return_value=move) as choose:
-            chooser = ai.make_chooser(model, ponder=False)
+            chooser = ai.make_chooser(model, ponder=False, use_numba=False)
             self.assertEqual(chooser(*state), move)
         choose.assert_called_once()
         args, kwargs = choose.call_args
@@ -793,13 +1203,14 @@ class FeatureAndModelTest(unittest.TestCase):
         self.assertIs(kwargs["tt"], chooser.tt)
         self.assertIs(kwargs["hints"], chooser.hints)
         self.assertIs(kwargs["memo"], chooser.memo)
+        self.assertIsNone(kwargs["numba_backend"])
         self.assertGreater(kwargs["time_limit"], 0.0)
         self.assertLessEqual(
             kwargs["time_limit"], ai.DEFAULT_MOVE_TIME_LIMIT
         )
         with mock.patch.object(ai, "choose_move", return_value=move) as choose_d1:
             chooser_d1 = ai.make_chooser(
-                model, search_depth=1, ponder=False
+                model, search_depth=1, ponder=False, use_numba=False
             )
             self.assertEqual(chooser_d1(*state), move)
         choose_d1.assert_called_once()
@@ -807,6 +1218,7 @@ class FeatureAndModelTest(unittest.TestCase):
         self.assertEqual(kwargs_d1["search_depth"], 1)
         self.assertFalse(kwargs_d1["exact_endgame"])
         self.assertIs(kwargs_d1["tt"], chooser_d1.tt)
+        self.assertIsNone(kwargs_d1["numba_backend"])
 
     def test_score_move_uses_opponent_perspective(self) -> None:
         model = ai.ValueNetwork.create(seed=16)
@@ -1516,6 +1928,31 @@ class StartingPositionTest(unittest.TestCase):
             win_delay_penalty=ai.DEFAULT_WIN_DELAY_PENALTY,
         )
 
+    def test_cli_play_forwards_use_numba_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            ai.ValueNetwork.create(hidden_dim=2, seed=31).save(path)
+            for extra, expected in (([], True), (["--no-numba"], False)):
+                with self.subTest(extra=extra):
+                    chooser = mock.MagicMock()
+                    with (
+                        mock.patch.object(pr, "play_game"),
+                        mock.patch.object(
+                            ai, "make_chooser", return_value=chooser
+                        ) as make,
+                    ):
+                        code = ai.main(
+                            [
+                                "play",
+                                "W",
+                                "--model",
+                                str(path),
+                                *extra,
+                            ]
+                        )
+                    self.assertEqual(code, 0)
+                    self.assertIs(make.call_args.kwargs["use_numba"], expected)
+
     def test_cli_play_passes_gap_chooser(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "model.json"
@@ -1529,7 +1966,13 @@ class StartingPositionTest(unittest.TestCase):
                         ),
                     ):
                         code = ai.main(
-                            ["play", colour, "--model", str(path)]
+                            [
+                                "play",
+                                colour,
+                                "--model",
+                                str(path),
+                                "--no-numba",
+                            ]
                         )
                         self.assertEqual(code, 0)
                         play.assert_called_once()
@@ -1747,9 +2190,9 @@ class GameplayIntegrationTest(unittest.TestCase):
             signature = inspect.signature(func)  # type: ignore[arg-type]
             return signature.parameters[name].default
 
-        self.assertEqual(ai.DEFAULT_SEARCH_DEPTH, 10)
+        self.assertIsNone(ai.DEFAULT_SEARCH_DEPTH)
         self.assertEqual(ai.DEFAULT_GAP_SEARCH_DEPTH, 2)
-        self.assertEqual(default(ai.choose_move, "search_depth"), 10)
+        self.assertIsNone(default(ai.choose_move, "search_depth"))
         self.assertEqual(default(ai.score_gap_pair, "search_depth"), 1)
         self.assertEqual(default(ai.score_gap_pairs, "search_depth"), 1)
         self.assertEqual(default(ai.choose_gaps, "search_depth"), 1)
@@ -1757,7 +2200,12 @@ class GameplayIntegrationTest(unittest.TestCase):
             default(ai.make_gap_chooser, "search_depth"), 2
         )
         self.assertEqual(default(ai.choose_move, "win_delay_penalty"), 0.02)
+        self.assertEqual(
+            default(ai.choose_move, "time_limit"),
+            ai.DEFAULT_MOVE_TIME_LIMIT,
+        )
         self.assertEqual(ai.DEFAULT_MOVE_TIME_LIMIT, 3.0)
+        self.assertTrue(default(ai.make_chooser, "use_numba"))
         self.assertEqual(
             default(ai.make_chooser, "time_limit"),
             ai.DEFAULT_MOVE_TIME_LIMIT,

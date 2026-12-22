@@ -1,0 +1,282 @@
+{
+  "base": {
+    "val": {
+      "logloss": 0.34144,
+      "brier": 0.11474
+    },
+    "test": {
+      "logloss": 0.35051,
+      "brier": 0.1177
+    },
+    "ext_d6": {
+      "logloss": 0.21828,
+      "brier": 0.06746
+    }
+  },
+  "single": [
+    {
+      "idx": 96,
+      "name": "own_unstoppable",
+      "val": 0.33862,
+      "test": 0.34623,
+      "ext_d6": 0.2044,
+      "delta_val": -0.00282,
+      "delta_test": -0.00428,
+      "delta_ext": -0.01388,
+      "seconds": 1.5
+    },
+    {
+      "idx": 97,
+      "name": "opp_unstoppable",
+      "val": 0.34017,
+      "test": 0.34872,
+      "ext_d6": 0.21783,
+      "delta_val": -0.00127,
+      "delta_test": -0.00179,
+      "delta_ext": -0.00045,
+      "seconds": 1.5
+    },
+    {
+      "idx": 93,
+      "name": "own_best_attacked_progress",
+      "val": 0.34038,
+      "test": 0.34964,
+      "ext_d6": 0.21593,
+      "delta_val": -0.00106,
+      "delta_test": -0.00087,
+      "delta_ext": -0.00235,
+      "seconds": 1.7
+    },
+    {
+      "idx": 77,
+      "name": "own_second_max",
+      "val": 0.34047,
+      "test": 0.34964,
+      "ext_d6": 0.21716,
+      "delta_val": -0.00097,
+      "delta_test": -0.00087,
+      "delta_ext": -0.00112,
+      "seconds": 1.8
+    },
+    {
+      "idx": 78,
+      "name": "opp_second_max",
+      "val": 0.34079,
+      "test": 0.35016,
+      "ext_d6": 0.21725,
+      "delta_val": -0.00065,
+      "delta_test": -0.00035,
+      "delta_ext": -0.00103,
+      "seconds": 1.8
+    },
+    {
+      "idx": 80,
+      "name": "opp_two_away",
+      "val": 0.34117,
+      "test": 0.3502,
+      "ext_d6": 0.21817,
+      "delta_val": -0.00027,
+      "delta_test": -0.00031,
+      "delta_ext": -0.0001,
+      "seconds": 1.7
+    },
+    {
+      "idx": 86,
+      "name": "opp_immobile",
+      "val": 0.34132,
+      "test": 0.3504,
+      "ext_d6": 0.21812,
+      "delta_val": -0.00012,
+      "delta_test": -0.00011,
+      "delta_ext": -0.00015,
+      "seconds": 1.9
+    },
+    {
+      "idx": 91,
+      "name": "own_passed_clean",
+      "val": 0.34132,
+      "test": 0.35041,
+      "ext_d6": 0.21815,
+      "delta_val": -0.00011,
+      "delta_test": -0.0001,
+      "delta_ext": -0.00013,
+      "seconds": 1.9
+    },
+    {
+      "idx": 100,
+      "name": "opp_adjacent_pairs",
+      "val": 0.34134,
+      "test": 0.35037,
+      "ext_d6": 0.21833,
+      "delta_val": -0.0001,
+      "delta_test": -0.00014,
+      "delta_ext": 5e-05,
+      "seconds": 1.6
+    },
+    {
+      "idx": 90,
+      "name": "opp_passed_progress_sum",
+      "val": 0.3414,
+      "test": 0.3505,
+      "ext_d6": 0.21834,
+      "delta_val": -3e-05,
+      "delta_test": -1e-05,
+      "delta_ext": 6e-05,
+      "seconds": 1.7
+    },
+    {
+      "idx": 79,
+      "name": "own_two_away",
+      "val": 0.34142,
+      "test": 0.35042,
+      "ext_d6": 0.21831,
+      "delta_val": -1e-05,
+      "delta_test": -9e-05,
+      "delta_ext": 4e-05,
+      "seconds": 1.7
+    },
+    {
+      "idx": 84,
+      "name": "opp_blocked_by_own",
+      "val": 0.34143,
+      "test": 0.35051,
+      "ext_d6": 0.21825,
+      "delta_val": -1e-05,
+      "delta_test": -0.0,
+      "delta_ext": -3e-05,
+      "seconds": 1.8
+    },
+    {
+      "idx": 88,
+      "name": "opp_passed_supported",
+      "val": 0.34143,
+      "test": 0.3505,
+      "ext_d6": 0.21825,
+      "delta_val": -1e-05,
+      "delta_test": -1e-05,
+      "delta_ext": -3e-05,
+      "seconds": 1.7
+    },
+    {
+      "idx": 89,
+      "name": "own_passed_progress_sum",
+      "val": 0.34143,
+      "test": 0.3505,
+      "ext_d6": 0.21826,
+      "delta_val": -1e-05,
+      "delta_test": -1e-05,
+      "delta_ext": -1e-05,
+      "seconds": 1.7
+    },
+    {
+      "idx": 81,
+      "name": "own_headon_locks",
+      "val": 0.34144,
+      "test": 0.35051,
+      "ext_d6": 0.21828,
+      "delta_val": 0.0,
+      "delta_test": 1e-05,
+      "delta_ext": 0.0,
+      "seconds": 1.7
+    },
+    {
+      "idx": 82,
+      "name": "opp_headon_locks",
+      "val": 0.34144,
+      "test": 0.35051,
+      "ext_d6": 0.21828,
+      "delta_val": 0.0,
+      "delta_test": 1e-05,
+      "delta_ext": 0.0,
+      "seconds": 1.7
+    },
+    {
+      "idx": 83,
+      "name": "own_blocked_by_own",
+      "val": 0.34143,
+      "test": 0.35051,
+      "ext_d6": 0.21829,
+      "delta_val": -0.0,
+      "delta_test": 0.0,
+      "delta_ext": 2e-05,
+      "seconds": 1.8
+    },
+    {
+      "idx": 87,
+      "name": "own_passed_supported",
+      "val": 0.34143,
+      "test": 0.3505,
+      "ext_d6": 0.21824,
+      "delta_val": -0.0,
+      "delta_test": -0.0,
+      "delta_ext": -4e-05,
+      "seconds": 1.9
+    },
+    {
+      "idx": 95,
+      "name": "own_clear_race_wins",
+      "val": 0.34144,
+      "test": 0.35046,
+      "ext_d6": 0.2178,
+      "delta_val": 0.0,
+      "delta_test": -5e-05,
+      "delta_ext": -0.00048,
+      "seconds": 2.0
+    },
+    {
+      "idx": 98,
+      "name": "ep_moves",
+      "val": 0.34143,
+      "test": 0.3505,
+      "ext_d6": 0.21828,
+      "delta_val": -0.0,
+      "delta_test": -1e-05,
+      "delta_ext": -0.0,
+      "seconds": 1.6
+    },
+    {
+      "idx": 85,
+      "name": "own_immobile",
+      "val": 0.34146,
+      "test": 0.35052,
+      "ext_d6": 0.21844,
+      "delta_val": 2e-05,
+      "delta_test": 2e-05,
+      "delta_ext": 0.00017,
+      "seconds": 1.9
+    },
+    {
+      "idx": 92,
+      "name": "opp_passed_clean",
+      "val": 0.34146,
+      "test": 0.35054,
+      "ext_d6": 0.2183,
+      "delta_val": 2e-05,
+      "delta_test": 3e-05,
+      "delta_ext": 3e-05,
+      "seconds": 1.7
+    },
+    {
+      "idx": 94,
+      "name": "opp_best_attacked_progress",
+      "val": 0.34146,
+      "test": 0.3504,
+      "ext_d6": 0.21796,
+      "delta_val": 2e-05,
+      "delta_test": -0.00011,
+      "delta_ext": -0.00032,
+      "seconds": 1.7
+    },
+    {
+      "idx": 99,
+      "name": "own_adjacent_pairs",
+      "val": 0.34147,
+      "test": 0.35055,
+      "ext_d6": 0.21842,
+      "delta_val": 4e-05,
+      "delta_test": 4e-05,
+      "delta_ext": 0.00014,
+      "seconds": 1.6
+    }
+  ]
+}

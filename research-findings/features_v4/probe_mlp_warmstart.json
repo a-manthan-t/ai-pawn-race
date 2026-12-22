@@ -1,0 +1,530 @@
+{
+  "mode": "mlp",
+  "epochs": 10,
+  "hidden": 32,
+  "warm_start": true,
+  "lr": 0.001,
+  "l2": 0.0001,
+  "seeds": 4,
+  "n_train_augmented": 321642,
+  "n_val": 19466,
+  "n_test": 19403,
+  "n_ext_d6": 11908,
+  "sets": {
+    "base": {
+      "metrics": {
+        "train": {
+          "logloss": 0.32354,
+          "logloss_std": 9e-05,
+          "brier": 0.10767
+        },
+        "val": {
+          "logloss": 0.30599,
+          "logloss_std": 0.00024,
+          "brier": 0.10339
+        },
+        "test": {
+          "logloss": 0.31587,
+          "logloss_std": 0.00016,
+          "brier": 0.10712
+        },
+        "ext_d6": {
+          "logloss": 0.16374,
+          "logloss_std": 0.00066,
+          "brier": 0.05311
+        }
+      },
+      "seconds": 6.2,
+      "seeds": [
+        {
+          "train": {
+            "logloss": 0.32368,
+            "brier": 0.10772
+          },
+          "val": {
+            "logloss": 0.30633,
+            "brier": 0.10351
+          },
+          "test": {
+            "logloss": 0.31605,
+            "brier": 0.10723
+          },
+          "ext_d6": {
+            "logloss": 0.16408,
+            "brier": 0.05325
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.32349,
+            "brier": 0.1076
+          },
+          "val": {
+            "logloss": 0.30598,
+            "brier": 0.10333
+          },
+          "test": {
+            "logloss": 0.3157,
+            "brier": 0.10698
+          },
+          "ext_d6": {
+            "logloss": 0.16293,
+            "brier": 0.05272
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.32343,
+            "brier": 0.10763
+          },
+          "val": {
+            "logloss": 0.30565,
+            "brier": 0.10327
+          },
+          "test": {
+            "logloss": 0.31572,
+            "brier": 0.10705
+          },
+          "ext_d6": {
+            "logloss": 0.16331,
+            "brier": 0.05296
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.32358,
+            "brier": 0.10772
+          },
+          "val": {
+            "logloss": 0.30599,
+            "brier": 0.10344
+          },
+          "test": {
+            "logloss": 0.31601,
+            "brier": 0.10723
+          },
+          "ext_d6": {
+            "logloss": 0.16462,
+            "brier": 0.05349
+          }
+        }
+      ]
+    },
+    "base74": {
+      "metrics": {
+        "train": {
+          "logloss": 0.32361,
+          "logloss_std": 0.0001,
+          "brier": 0.10768
+        },
+        "val": {
+          "logloss": 0.30619,
+          "logloss_std": 0.00024,
+          "brier": 0.10346
+        },
+        "test": {
+          "logloss": 0.31602,
+          "logloss_std": 0.00017,
+          "brier": 0.10718
+        },
+        "ext_d6": {
+          "logloss": 0.16371,
+          "logloss_std": 0.00069,
+          "brier": 0.05311
+        }
+      },
+      "seconds": 9.0,
+      "seeds": [
+        {
+          "train": {
+            "logloss": 0.32375,
+            "brier": 0.10773
+          },
+          "val": {
+            "logloss": 0.30654,
+            "brier": 0.10358
+          },
+          "test": {
+            "logloss": 0.31621,
+            "brier": 0.10729
+          },
+          "ext_d6": {
+            "logloss": 0.16412,
+            "brier": 0.05328
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.32354,
+            "brier": 0.10761
+          },
+          "val": {
+            "logloss": 0.30617,
+            "brier": 0.1034
+          },
+          "test": {
+            "logloss": 0.31582,
+            "brier": 0.10703
+          },
+          "ext_d6": {
+            "logloss": 0.16285,
+            "brier": 0.05271
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.32349,
+            "brier": 0.10764
+          },
+          "val": {
+            "logloss": 0.30587,
+            "brier": 0.10335
+          },
+          "test": {
+            "logloss": 0.31587,
+            "brier": 0.10711
+          },
+          "ext_d6": {
+            "logloss": 0.16328,
+            "brier": 0.05296
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.32365,
+            "brier": 0.10773
+          },
+          "val": {
+            "logloss": 0.30619,
+            "brier": 0.10351
+          },
+          "test": {
+            "logloss": 0.31617,
+            "brier": 0.10729
+          },
+          "ext_d6": {
+            "logloss": 0.1646,
+            "brier": 0.05349
+          }
+        }
+      ]
+    },
+    "base_all": {
+      "metrics": {
+        "train": {
+          "logloss": 0.32117,
+          "logloss_std": 0.00013,
+          "brier": 0.10687
+        },
+        "val": {
+          "logloss": 0.30331,
+          "logloss_std": 0.00024,
+          "brier": 0.1025
+        },
+        "test": {
+          "logloss": 0.31339,
+          "logloss_std": 0.00019,
+          "brier": 0.10635
+        },
+        "ext_d6": {
+          "logloss": 0.15988,
+          "logloss_std": 0.00065,
+          "brier": 0.05189
+        }
+      },
+      "seconds": 6.7,
+      "seeds": [
+        {
+          "train": {
+            "logloss": 0.3213,
+            "brier": 0.10691
+          },
+          "val": {
+            "logloss": 0.30362,
+            "brier": 0.10262
+          },
+          "test": {
+            "logloss": 0.31356,
+            "brier": 0.10645
+          },
+          "ext_d6": {
+            "logloss": 0.16013,
+            "brier": 0.052
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.32106,
+            "brier": 0.10678
+          },
+          "val": {
+            "logloss": 0.30328,
+            "brier": 0.10243
+          },
+          "test": {
+            "logloss": 0.31318,
+            "brier": 0.1062
+          },
+          "ext_d6": {
+            "logloss": 0.15931,
+            "brier": 0.05158
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.32103,
+            "brier": 0.10681
+          },
+          "val": {
+            "logloss": 0.30296,
+            "brier": 0.10237
+          },
+          "test": {
+            "logloss": 0.31323,
+            "brier": 0.10625
+          },
+          "ext_d6": {
+            "logloss": 0.15923,
+            "brier": 0.05165
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.3213,
+            "brier": 0.10696
+          },
+          "val": {
+            "logloss": 0.30337,
+            "brier": 0.10259
+          },
+          "test": {
+            "logloss": 0.3136,
+            "brier": 0.10648
+          },
+          "ext_d6": {
+            "logloss": 0.16083,
+            "brier": 0.05232
+          }
+        }
+      ]
+    },
+    "base74_all": {
+      "metrics": {
+        "train": {
+          "logloss": 0.32117,
+          "logloss_std": 0.00013,
+          "brier": 0.10686
+        },
+        "val": {
+          "logloss": 0.30343,
+          "logloss_std": 0.00024,
+          "brier": 0.10255
+        },
+        "test": {
+          "logloss": 0.31349,
+          "logloss_std": 0.0002,
+          "brier": 0.10639
+        },
+        "ext_d6": {
+          "logloss": 0.1599,
+          "logloss_std": 0.00067,
+          "brier": 0.05189
+        }
+      },
+      "seconds": 6.8,
+      "seeds": [
+        {
+          "train": {
+            "logloss": 0.3213,
+            "brier": 0.10691
+          },
+          "val": {
+            "logloss": 0.30375,
+            "brier": 0.10266
+          },
+          "test": {
+            "logloss": 0.31367,
+            "brier": 0.10649
+          },
+          "ext_d6": {
+            "logloss": 0.16022,
+            "brier": 0.05203
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.32104,
+            "brier": 0.10677
+          },
+          "val": {
+            "logloss": 0.30339,
+            "brier": 0.10247
+          },
+          "test": {
+            "logloss": 0.31325,
+            "brier": 0.10623
+          },
+          "ext_d6": {
+            "logloss": 0.15926,
+            "brier": 0.05156
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.32104,
+            "brier": 0.10681
+          },
+          "val": {
+            "logloss": 0.30309,
+            "brier": 0.10242
+          },
+          "test": {
+            "logloss": 0.31332,
+            "brier": 0.1063
+          },
+          "ext_d6": {
+            "logloss": 0.15927,
+            "brier": 0.05166
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.3213,
+            "brier": 0.10695
+          },
+          "val": {
+            "logloss": 0.3035,
+            "brier": 0.10264
+          },
+          "test": {
+            "logloss": 0.3137,
+            "brier": 0.10653
+          },
+          "ext_d6": {
+            "logloss": 0.16083,
+            "brier": 0.05232
+          }
+        }
+      ]
+    },
+    "base_sel": {
+      "metrics": {
+        "train": {
+          "logloss": 0.32129,
+          "logloss_std": 0.00012,
+          "brier": 0.1069
+        },
+        "val": {
+          "logloss": 0.30341,
+          "logloss_std": 0.00024,
+          "brier": 0.10254
+        },
+        "test": {
+          "logloss": 0.31344,
+          "logloss_std": 0.00019,
+          "brier": 0.10637
+        },
+        "ext_d6": {
+          "logloss": 0.15997,
+          "logloss_std": 0.00062,
+          "brier": 0.05191
+        }
+      },
+      "seconds": 6.8,
+      "seeds": [
+        {
+          "train": {
+            "logloss": 0.32143,
+            "brier": 0.10695
+          },
+          "val": {
+            "logloss": 0.30373,
+            "brier": 0.10265
+          },
+          "test": {
+            "logloss": 0.31364,
+            "brier": 0.10648
+          },
+          "ext_d6": {
+            "logloss": 0.16032,
+            "brier": 0.05206
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.3212,
+            "brier": 0.10683
+          },
+          "val": {
+            "logloss": 0.30341,
+            "brier": 0.10248
+          },
+          "test": {
+            "logloss": 0.31326,
+            "brier": 0.10623
+          },
+          "ext_d6": {
+            "logloss": 0.15931,
+            "brier": 0.05156
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.32113,
+            "brier": 0.10684
+          },
+          "val": {
+            "logloss": 0.30306,
+            "brier": 0.1024
+          },
+          "test": {
+            "logloss": 0.31326,
+            "brier": 0.10627
+          },
+          "ext_d6": {
+            "logloss": 0.15945,
+            "brier": 0.05171
+          }
+        },
+        {
+          "train": {
+            "logloss": 0.32138,
+            "brier": 0.10698
+          },
+          "val": {
+            "logloss": 0.30345,
+            "brier": 0.10261
+          },
+          "test": {
+            "logloss": 0.31362,
+            "brier": 0.10648
+          },
+          "ext_d6": {
+            "logloss": 0.16081,
+            "brier": 0.0523
+          }
+        }
+      ]
+    }
+  },
+  "selected_names": [
+    "own_second_max",
+    "opp_second_max",
+    "own_two_away",
+    "opp_two_away",
+    "own_blocked_by_own",
+    "opp_blocked_by_own",
+    "own_passed_progress_sum",
+    "opp_passed_progress_sum",
+    "own_passed_clean",
+    "opp_passed_clean",
+    "own_best_attacked_progress",
+    "opp_best_attacked_progress",
+    "own_clear_race_wins",
+    "own_unstoppable",
+    "opp_unstoppable",
+    "own_immobile",
+    "opp_immobile",
+    "own_headon_locks"
+  ]
+}

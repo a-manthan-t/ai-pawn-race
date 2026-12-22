@@ -1,0 +1,304 @@
+{
+  "note": "logistic 35 epochs seed0; warm-start MLP 10 epochs seeds0-2; canonical d3_rand4 split; ext_d6 held-out",
+  "configs": {
+    "base": {
+      "dim": 77,
+      "candidates": [],
+      "metrics": {
+        "val": {
+          "logistic_logloss": 0.34144,
+          "logistic_brier": 0.11474,
+          "mlp_logloss": 0.30599,
+          "mlp_logloss_std": 0.00027,
+          "mlp_brier": 0.10337
+        },
+        "test": {
+          "logistic_logloss": 0.35051,
+          "logistic_brier": 0.1177,
+          "mlp_logloss": 0.31582,
+          "mlp_logloss_std": 0.00016,
+          "mlp_brier": 0.10709
+        },
+        "ext_d6": {
+          "logistic_logloss": 0.21828,
+          "logistic_brier": 0.06746,
+          "mlp_logloss": 0.16344,
+          "mlp_logloss_std": 0.00048,
+          "mlp_brier": 0.05298
+        }
+      },
+      "seconds": 6.2
+    },
+    "base74": {
+      "dim": 74,
+      "candidates": [],
+      "metrics": {
+        "val": {
+          "logistic_logloss": 0.34173,
+          "logistic_brier": 0.11477,
+          "mlp_logloss": 0.30619,
+          "mlp_logloss_std": 0.00027,
+          "mlp_brier": 0.10344
+        },
+        "test": {
+          "logistic_logloss": 0.35091,
+          "logistic_brier": 0.11775,
+          "mlp_logloss": 0.31597,
+          "mlp_logloss_std": 0.00018,
+          "mlp_brier": 0.10714
+        },
+        "ext_d6": {
+          "logistic_logloss": 0.21949,
+          "logistic_brier": 0.0676,
+          "mlp_logloss": 0.16342,
+          "mlp_logloss_std": 0.00053,
+          "mlp_brier": 0.05298
+        }
+      },
+      "seconds": 11.5
+    },
+    "base74_top3": {
+      "dim": 77,
+      "candidates": [
+        "own_unstoppable",
+        "opp_unstoppable",
+        "own_best_attacked_progress"
+      ],
+      "metrics": {
+        "val": {
+          "logistic_logloss": 0.33612,
+          "logistic_brier": 0.11391,
+          "mlp_logloss": 0.30503,
+          "mlp_logloss_std": 0.00029,
+          "mlp_brier": 0.10309
+        },
+        "test": {
+          "logistic_logloss": 0.34332,
+          "logistic_brier": 0.11664,
+          "mlp_logloss": 0.31504,
+          "mlp_logloss_std": 0.00019,
+          "mlp_brier": 0.1069
+        },
+        "ext_d6": {
+          "logistic_logloss": 0.2013,
+          "logistic_brier": 0.06534,
+          "mlp_logloss": 0.16236,
+          "mlp_logloss_std": 0.00055,
+          "mlp_brier": 0.05276
+        }
+      },
+      "seconds": 11.2
+    },
+    "base74_top6": {
+      "dim": 80,
+      "candidates": [
+        "own_unstoppable",
+        "opp_unstoppable",
+        "own_best_attacked_progress",
+        "own_second_max",
+        "opp_second_max",
+        "opp_two_away"
+      ],
+      "metrics": {
+        "val": {
+          "logistic_logloss": 0.33376,
+          "logistic_brier": 0.11306,
+          "mlp_logloss": 0.30431,
+          "mlp_logloss_std": 0.00028,
+          "mlp_brier": 0.10282
+        },
+        "test": {
+          "logistic_logloss": 0.34153,
+          "logistic_brier": 0.11597,
+          "mlp_logloss": 0.31433,
+          "mlp_logloss_std": 0.00018,
+          "mlp_brier": 0.10665
+        },
+        "ext_d6": {
+          "logistic_logloss": 0.19841,
+          "logistic_brier": 0.0643,
+          "mlp_logloss": 0.16112,
+          "mlp_logloss_std": 0.0005,
+          "mlp_brier": 0.05231
+        }
+      },
+      "seconds": 11.8
+    },
+    "base74_top8": {
+      "dim": 82,
+      "candidates": [
+        "own_unstoppable",
+        "opp_unstoppable",
+        "own_best_attacked_progress",
+        "own_second_max",
+        "opp_second_max",
+        "opp_two_away",
+        "own_clear_race_wins",
+        "own_passed_clean"
+      ],
+      "metrics": {
+        "val": {
+          "logistic_logloss": 0.33371,
+          "logistic_brier": 0.11303,
+          "mlp_logloss": 0.30408,
+          "mlp_logloss_std": 0.00027,
+          "mlp_brier": 0.10276
+        },
+        "test": {
+          "logistic_logloss": 0.34148,
+          "logistic_brier": 0.11595,
+          "mlp_logloss": 0.31404,
+          "mlp_logloss_std": 0.00018,
+          "mlp_brier": 0.10656
+        },
+        "ext_d6": {
+          "logistic_logloss": 0.19799,
+          "logistic_brier": 0.0642,
+          "mlp_logloss": 0.16011,
+          "mlp_logloss_std": 0.00054,
+          "mlp_brier": 0.05196
+        }
+      },
+      "seconds": 12.1
+    },
+    "base74_top10": {
+      "dim": 84,
+      "candidates": [
+        "own_unstoppable",
+        "opp_unstoppable",
+        "own_best_attacked_progress",
+        "own_second_max",
+        "opp_second_max",
+        "opp_two_away",
+        "own_clear_race_wins",
+        "own_passed_clean",
+        "opp_immobile",
+        "opp_best_attacked_progress"
+      ],
+      "metrics": {
+        "val": {
+          "logistic_logloss": 0.33372,
+          "logistic_brier": 0.11302,
+          "mlp_logloss": 0.30369,
+          "mlp_logloss_std": 0.00028,
+          "mlp_brier": 0.10262
+        },
+        "test": {
+          "logistic_logloss": 0.34141,
+          "logistic_brier": 0.11592,
+          "mlp_logloss": 0.31375,
+          "mlp_logloss_std": 0.00019,
+          "mlp_brier": 0.10646
+        },
+        "ext_d6": {
+          "logistic_logloss": 0.19747,
+          "logistic_brier": 0.06398,
+          "mlp_logloss": 0.1599,
+          "mlp_logloss_std": 0.00049,
+          "mlp_brier": 0.05188
+        }
+      },
+      "seconds": 11.8
+    },
+    "base74_sel18": {
+      "dim": 92,
+      "candidates": [
+        "own_second_max",
+        "opp_second_max",
+        "own_two_away",
+        "opp_two_away",
+        "own_blocked_by_own",
+        "opp_blocked_by_own",
+        "own_passed_progress_sum",
+        "opp_passed_progress_sum",
+        "own_passed_clean",
+        "opp_passed_clean",
+        "own_best_attacked_progress",
+        "opp_best_attacked_progress",
+        "own_clear_race_wins",
+        "own_unstoppable",
+        "opp_unstoppable",
+        "own_immobile",
+        "opp_immobile",
+        "own_headon_locks"
+      ],
+      "metrics": {
+        "val": {
+          "logistic_logloss": 0.3337,
+          "logistic_brier": 0.11302,
+          "mlp_logloss": 0.30353,
+          "mlp_logloss_std": 0.00027,
+          "mlp_brier": 0.10256
+        },
+        "test": {
+          "logistic_logloss": 0.34137,
+          "logistic_brier": 0.11589,
+          "mlp_logloss": 0.31349,
+          "mlp_logloss_std": 0.00019,
+          "mlp_brier": 0.10637
+        },
+        "ext_d6": {
+          "logistic_logloss": 0.19776,
+          "logistic_brier": 0.06405,
+          "mlp_logloss": 0.15973,
+          "mlp_logloss_std": 0.0005,
+          "mlp_brier": 0.05179
+        }
+      },
+      "seconds": 13.7
+    },
+    "base_all": {
+      "dim": 101,
+      "candidates": [
+        "own_second_max",
+        "opp_second_max",
+        "own_two_away",
+        "opp_two_away",
+        "own_headon_locks",
+        "opp_headon_locks",
+        "own_blocked_by_own",
+        "opp_blocked_by_own",
+        "own_immobile",
+        "opp_immobile",
+        "own_passed_supported",
+        "opp_passed_supported",
+        "own_passed_progress_sum",
+        "opp_passed_progress_sum",
+        "own_passed_clean",
+        "opp_passed_clean",
+        "own_best_attacked_progress",
+        "opp_best_attacked_progress",
+        "own_clear_race_wins",
+        "own_unstoppable",
+        "opp_unstoppable",
+        "ep_moves",
+        "own_adjacent_pairs",
+        "opp_adjacent_pairs"
+      ],
+      "metrics": {
+        "val": {
+          "logistic_logloss": 0.33365,
+          "logistic_brier": 0.11301,
+          "mlp_logloss": 0.30329,
+          "mlp_logloss_std": 0.00027,
+          "mlp_brier": 0.10247
+        },
+        "test": {
+          "logistic_logloss": 0.34127,
+          "logistic_brier": 0.11586,
+          "mlp_logloss": 0.31332,
+          "mlp_logloss_std": 0.00017,
+          "mlp_brier": 0.1063
+        },
+        "ext_d6": {
+          "logistic_logloss": 0.19756,
+          "logistic_brier": 0.06401,
+          "mlp_logloss": 0.15956,
+          "mlp_logloss_std": 0.00041,
+          "mlp_brier": 0.05174
+        }
+      },
+      "seconds": 6.9
+    }
+  }
+}

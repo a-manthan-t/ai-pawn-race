@@ -99,6 +99,55 @@ class RunRefereeTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("run:", err.getvalue())
 
+    def test_startup_timeout_applies_to_gap_and_first_white_move(self) -> None:
+        slow_gap = (
+            "import sys, time\n"
+            "import pawnrace as pr\n"
+            "time.sleep(0.4)\n"
+            "def choose(us, them, ep):\n"
+            "    return pr.generate_moves(us, them, ep)[0]\n"
+            "pr.play_game('B', sys.stdin, sys.stdout, chooser=choose)\n"
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            winner = run.play_match(
+                _cmd("W"),
+                _cmd("B", slow_gap),
+                timeout=0.3,
+                startup_timeout=1.0,
+                quiet=True,
+            )
+        self.assertIn(winner, (1, 2))
+        slow_white = (
+            "import sys, time\n"
+            "import pawnrace as pr\n"
+            "def choose(us, them, ep):\n"
+            "    if choose.first:\n"
+            "        choose.first = False\n"
+            "        time.sleep(0.4)\n"
+            "    return pr.generate_moves(us, them, ep)[0]\n"
+            "choose.first = True\n"
+            "pr.play_game('W', sys.stdin, sys.stdout, chooser=choose)\n"
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            winner = run.play_match(
+                _cmd("W", slow_white),
+                _cmd("B"),
+                timeout=0.3,
+                startup_timeout=1.0,
+                quiet=True,
+            )
+        self.assertIn(winner, (1, 2))
+
+    def test_main_rejects_bad_startup_timeout(self) -> None:
+        for value in ("nan", "inf", "0", "-1"):
+            with self.subTest(value=value):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = run.main(
+                        ["--startup-timeout", value, "--quiet"]
+                    )
+                self.assertEqual(code, 2)
+
     def test_main_rejects_non_finite_timeout(self) -> None:
         for value in ("nan", "inf", "0", "-1"):
             with self.subTest(value=value):
@@ -111,7 +160,7 @@ class RunRefereeTest(unittest.TestCase):
         cmd = run._command_for("W", None, None, 5.0)
         self.assertIn("play", cmd)
         self.assertIn("W", cmd)
-        self.assertIn("4.000", cmd)
+        self.assertIn("3.000", cmd)
         resolved = run._command_for("B", "relative.json", None, 3.0)
         model_arg = resolved[resolved.index("--model") + 1]
         self.assertEqual(model_arg, str(Path("relative.json").resolve()))
