@@ -45,6 +45,7 @@ DEFAULT_HIDDEN_DIM = 32
 FEATURE_DIM = 60
 DEFAULT_SEARCH_DEPTH = 6
 DEFAULT_GAP_SEARCH_DEPTH = 2
+DEFAULT_WIN_DELAY_PENALTY = 0.02
 _PROGRESS_LINE_WIDTH = 78
 
 Features = tuple[float, ...]
@@ -491,13 +492,14 @@ def _score_legal_move(
     them: int,
     ep: int,
     move: pr.Move,
+    discount: float = 1.0,
 ) -> float:
     if move[1] & pr.RANK_8:
         return 1.0
     child = pr.make_child(us, them, ep, move)
     if not pr.has_legal_move(*child):
         return 1.0
-    score = 1.0 - _model_value(model, *child)
+    score = _discounted_value(_model_value(model, *child), discount)
     # Keep non-terminal scores strictly below 1.0 so a saturated model
     # cannot tie with an immediate win.
     return min(score, math.nextafter(1.0, 0.0))
@@ -551,6 +553,39 @@ def _validate_td_lambda(value: object) -> None:
         raise ValueError("td_lambda must be between 0 and 1")
 
 
+def _validate_win_delay_penalty(value: object) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(
+            "win_delay_penalty must be a number in [0, 1)"
+        )
+    try:
+        valid = math.isfinite(value) and 0.0 <= value < 1.0
+    except OverflowError:
+        valid = False
+    if not valid:
+        raise ValueError("win_delay_penalty must be in [0, 1)")
+
+
+def _discounted_value(opponent_value: float, discount: float) -> float:
+    """Map opponent value to mover value with a per-ply win-delay discount."""
+    if discount == 1.0:
+        return 1.0 - opponent_value
+    return 0.5 * (1.0 - discount) + discount * (1.0 - opponent_value)
+
+
+def _child_window(
+    alpha: float, beta: float, discount: float
+) -> tuple[float, float]:
+    if discount == 1.0:
+        return 1.0 - beta, 1.0 - alpha
+    pivot = 0.5 * (1.0 + discount)
+    low = (pivot - beta) / discount
+    high = (pivot - alpha) / discount
+    low = min(max(low, 0.0), 1.0)
+    high = min(max(high, low), 1.0)
+    return low, high
+
+
 def _ordered_moves(moves: Sequence[pr.Move]) -> list[pr.Move]:
     """Order moves for alpha-beta pruning.
 
@@ -577,6 +612,7 @@ def _search_value(
     alpha: float,
     beta: float,
     memo: dict[tuple[int, int, int], float] | None = None,
+    discount: float = 1.0,
 ) -> float:
     """Return the side-to-move win probability via alpha-beta search.
 
@@ -618,15 +654,16 @@ def _search_value(
             if not pr.has_legal_move(*child):
                 value = 1.0
             else:
-                opponent = _search_value(
+                opponent = _search_child(
                     model,
-                    *child,
+                    child,
                     depth - 1,
-                    1.0 - beta,
-                    1.0 - alpha,
+                    alpha,
+                    beta,
                     memo,
+                    discount,
                 )
-                value = 1.0 - opponent
+                value = _discounted_value(opponent, discount)
         if value > best:
             best = value
         if value > alpha:
@@ -634,6 +671,21 @@ def _search_value(
         if alpha >= beta:
             break
     return best
+
+
+def _search_child(
+    model: ValueNetwork,
+    child: tuple[int, int, int],
+    depth: int,
+    alpha: float,
+    beta: float,
+    memo: dict[tuple[int, int, int], float] | None,
+    discount: float,
+) -> float:
+    low, high = _child_window(alpha, beta, discount)
+    return _search_value(
+        model, *child, depth, low, high, memo, discount
+    )
 
 
 def _search_move_value(
@@ -646,23 +698,25 @@ def _search_move_value(
     alpha: float = 0.0,
     beta: float = 1.0,
     memo: dict[tuple[int, int, int], float] | None = None,
+    discount: float = 1.0,
 ) -> float:
     """Return the mover's win probability after legal ``move`` at ``depth``.
 
     ``move`` must be legal in the position.  ``alpha`` and ``beta`` bound the
     mover's value as in :func:`_search_value`; the result is exact inside the
     window and a bound otherwise.  Non-terminal values are capped below 1.0.
-    ``memo`` is passed through to the leaf transposition cache.
+    ``memo`` is passed through to the leaf transposition cache, and
+    ``discount`` applies the per-ply win-delay penalty.
     """
     if move[1] & pr.RANK_8:
         return 1.0
     child = pr.make_child(us, them, ep, move)
     if not pr.has_legal_move(*child):
         return 1.0
-    opponent = _search_value(
-        model, *child, depth - 1, 1.0 - beta, 1.0 - alpha, memo
+    opponent = _search_child(
+        model, child, depth - 1, alpha, beta, memo, discount
     )
-    score = 1.0 - opponent
+    score = _discounted_value(opponent, discount)
     # Keep non-terminal scores strictly below 1.0 so a saturated model
     # cannot tie with an immediate win.
     return min(score, math.nextafter(1.0, 0.0))
@@ -677,27 +731,32 @@ def choose_move(
     rng: random.Random | None = None,
     epsilon: float = 0.0,
     search_depth: int = DEFAULT_SEARCH_DEPTH,
+    win_delay_penalty: float = DEFAULT_WIN_DELAY_PENALTY,
 ) -> pr.Move:
     """Pick the legal move with the highest estimated win probability.
 
     With ``search_depth=1`` every legal successor is scored directly by the
     value network.  Deeper settings run a negamax alpha-beta search over the
     same network: each value is the mover's win probability, terminal wins
-    score ``1.0``, and leaves are evaluated with the network.  With
-    probability ``epsilon`` a random legal move is played instead, for
-    exploration during self-play.  Ties are broken randomly when ``rng`` is
-    supplied.  With ``rng=None`` and ``epsilon == 0`` the first highest-
-    scoring move is returned; with ``epsilon > 0`` an unseeded RNG is created
-    for exploration and tie-breaking.
+    score ``1.0``, and leaves are evaluated with the network.
+    ``win_delay_penalty`` discounts values by ``1 - win_delay_penalty`` per
+    ply so faster wins score higher.  With probability ``epsilon`` a random
+    legal move is played instead, for exploration during self-play.  Ties
+    are broken randomly when ``rng`` is supplied.  With ``rng=None`` and
+    ``epsilon == 0`` the first highest-scoring move is returned; with
+    ``epsilon > 0`` an unseeded RNG is created for exploration and
+    tie-breaking.
 
     Raises:
         ValueError: If ``epsilon`` is outside ``[0, 1]``, ``search_depth``
-            is not a positive integer, or no legal move exists in the
-            position.
+            is not a positive integer, ``win_delay_penalty`` is outside
+            ``[0, 1)``, or no legal move exists in the position.
     """
     if not 0.0 <= epsilon <= 1.0:
         raise ValueError("epsilon must be between 0 and 1")
     _validate_search_depth(search_depth)
+    _validate_win_delay_penalty(win_delay_penalty)
+    discount = 1.0 - win_delay_penalty
     moves = pr.generate_moves(us, them, ep)
     if not moves:
         raise ValueError("no legal moves available")
@@ -707,7 +766,7 @@ def choose_move(
             return rng.choice(moves)
     if search_depth == 1:
         scored = [
-            (move, _score_legal_move(model, us, them, ep, move))
+            (move, _score_legal_move(model, us, them, ep, move, discount))
             for move in moves
         ]
     else:
@@ -726,6 +785,7 @@ def choose_move(
                     alpha,
                     1.0,
                     memo,
+                    discount,
                 )
             else:
                 value = _search_move_value(
@@ -738,6 +798,7 @@ def choose_move(
                     0.0,
                     1.0,
                     memo,
+                    discount,
                 )
             scored.append((move, value))
             if value > alpha:
@@ -757,13 +818,15 @@ def make_chooser(
     rng: random.Random | None = None,
     epsilon: float = 0.0,
     search_depth: int = DEFAULT_SEARCH_DEPTH,
+    win_delay_penalty: float = DEFAULT_WIN_DELAY_PENALTY,
 ) -> pr.MoveChooser:
     """Return a ``pawnrace.play_game`` callback backed by ``model``.
 
-    ``search_depth`` and ``epsilon`` are forwarded to :func:`choose_move`;
-    an invalid depth raises ``ValueError`` immediately.
+    ``search_depth``, ``win_delay_penalty`` and ``epsilon`` are forwarded to
+    :func:`choose_move`; invalid values raise ``ValueError`` immediately.
     """
     _validate_search_depth(search_depth)
+    _validate_win_delay_penalty(win_delay_penalty)
 
     def chooser(us: int, them: int, ep: int) -> pr.Move:
         return choose_move(
@@ -774,6 +837,7 @@ def make_chooser(
             rng=rng,
             epsilon=epsilon,
             search_depth=search_depth,
+            win_delay_penalty=win_delay_penalty,
         )
 
     return chooser
@@ -976,6 +1040,7 @@ def self_play_game(
     max_plies: int = 200,
     search_depth: int = 1,
     td_lambda: float = 1.0,
+    win_delay_penalty: float = 0.0,
 ) -> SelfPlayGame:
     """Play one game against itself and label every visited position.
 
@@ -983,18 +1048,21 @@ def self_play_game(
     compatible with any supplied ``white_gap``/``black_gap`` (all 64 when
     both are omitted), with the same epsilon exploration as move selection.
     Each example stores the normalised position and a win-probability target
-    for the side to move.  With ``td_lambda=1.0`` the target is the final
-    outcome (``1.0`` win, ``0.0`` loss, ``0.5`` capped by ``max_plies``).
-    Smaller values use lambda-returns bootstrapped from the network's own
-    predictions of later positions (``0.0`` is one-step TD).  Self-play
-    defaults to fast one-ply move selection; pass ``search_depth`` to use
-    deeper alpha-beta search.
+    for the side to move.  With ``td_lambda=1.0`` and
+    ``win_delay_penalty=0.0`` the target is the final outcome (``1.0`` win,
+    ``0.0`` loss, ``0.5`` capped by ``max_plies``).  Smaller lambda values
+    use lambda-returns bootstrapped from the network's own predictions of
+    later positions (``0.0`` is one-step TD).  A positive
+    ``win_delay_penalty`` discounts future plies by ``1 - penalty`` so faster
+    wins have higher targets.  Self-play defaults to fast one-ply move
+    selection; pass ``search_depth`` to use deeper alpha-beta search.
 
     Raises:
         ValueError: If ``max_plies`` or ``search_depth`` is not a positive
             integer, ``td_lambda`` is not a finite number in ``[0, 1]``,
-            ``epsilon`` is outside ``[0, 1]``, or a supplied gap is not a
-            letter from ``a`` to ``h``.
+            ``win_delay_penalty`` is not in ``[0, 1)``, ``epsilon`` is
+            outside ``[0, 1]``, or a supplied gap is not a letter from ``a``
+            to ``h``.
     """
     if (
         not isinstance(max_plies, int)
@@ -1004,6 +1072,7 @@ def self_play_game(
         raise ValueError("max_plies must be a positive integer")
     _validate_search_depth(search_depth)
     _validate_td_lambda(td_lambda)
+    _validate_win_delay_penalty(win_delay_penalty)
     if not 0.0 <= epsilon <= 1.0:
         raise ValueError("epsilon must be between 0 and 1")
     if rng is None:
@@ -1037,6 +1106,7 @@ def self_play_game(
             rng=rng,
             epsilon=epsilon,
             search_depth=search_depth,
+            win_delay_penalty=win_delay_penalty,
         )
         played.append(move)
         if move[1] & pr.RANK_8:
@@ -1048,20 +1118,23 @@ def self_play_game(
             break
         turn_white = not turn_white
 
-    outcomes = [0.0] * len(recorded)
+    discount = 1.0 - win_delay_penalty
+    returns = [0.0] * len(recorded)
     if recorded:
         final_outcome = (
             0.5
             if winner is None
             else (1.0 if recorded[-1][1] == winner else 0.0)
         )
-        outcomes[-1] = final_outcome
+        returns[-1] = 2.0 * final_outcome - 1.0
         for index in range(len(recorded) - 2, -1, -1):
             next_value = model.predict(recorded[index + 1][0])
-            outcomes[index] = (
-                (1.0 - td_lambda) * (1.0 - next_value)
-                + td_lambda * (1.0 - outcomes[index + 1])
+            next_q = 2.0 * next_value - 1.0
+            returns[index] = -discount * (
+                (1.0 - td_lambda) * next_q
+                + td_lambda * returns[index + 1]
             )
+    outcomes = [0.5 * (1.0 + q) for q in returns]
     examples = tuple(
         TrainingExample(features=features, outcome=outcome)
         for (features, _), outcome in zip(recorded, outcomes, strict=True)
@@ -1389,6 +1462,7 @@ def train(
     epsilon_start: float = 0.35,
     epsilon_end: float = 0.10,
     td_lambda: float = 0.9,
+    win_delay_penalty: float = DEFAULT_WIN_DELAY_PENALTY,
     batch_size: int = 32,
     l2: float = 1e-4,
     replay_size: int = 20000,
@@ -1409,9 +1483,10 @@ def train(
     generation fits on a shuffled sample of at most ``replay_sample`` entries
     from that buffer (bounded by the buffer length) with Adam by default.
     Targets are lambda-returns with ``td_lambda`` (``1.0`` is Monte Carlo;
-    ``0.0`` is one-step TD).  The ``epochs`` parameter controls passes over
-    the sampled replay batch.  Adam uses decoupled weight decay (AdamW);
-    SGD adds ``l2`` to gradients.
+    ``0.0`` is one-step TD), discounted by ``1 - win_delay_penalty`` per ply
+    so faster wins score higher.  The ``epochs`` parameter controls passes
+    over the sampled replay batch.  Adam uses decoupled weight decay
+    (AdamW); SGD adds ``l2`` to gradients.
     If ``model`` is supplied, it is trained in place and ``hidden_dim`` is
     ignored.  If ``model_path`` is supplied, the final weights are saved
     there as JSON.  If ``checkpoint_dir`` is supplied, a snapshot is saved
@@ -1443,6 +1518,7 @@ def train(
     if not 0.0 <= epsilon_end <= epsilon_start <= 1.0:
         raise ValueError("epsilons must satisfy 0 <= end <= start <= 1")
     _validate_td_lambda(td_lambda)
+    _validate_win_delay_penalty(win_delay_penalty)
     if checkpoint_every < 0:
         raise ValueError("checkpoint_every must be non-negative")
     if checkpoint_dir is not None and checkpoint_every == 0:
@@ -1491,7 +1567,11 @@ def train(
             draws = 0
             for _ in range(games_per_generation):
                 game = self_play_game(
-                    model, rng=rng, epsilon=epsilon, td_lambda=td_lambda
+                    model,
+                    rng=rng,
+                    epsilon=epsilon,
+                    td_lambda=td_lambda,
+                    win_delay_penalty=win_delay_penalty,
                 )
                 examples.extend(game.examples)
                 fresh_examples += len(game.examples)
@@ -1649,6 +1729,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--learning-rate", type=float, default=0.003
     )
     train_parser.add_argument("--td-lambda", type=float, default=0.9)
+    train_parser.add_argument(
+        "--win-delay-penalty",
+        type=float,
+        default=DEFAULT_WIN_DELAY_PENALTY,
+    )
     train_parser.add_argument("--seed", type=int, default=42)
     train_parser.add_argument(
         "--checkpoint-dir",
@@ -1692,6 +1777,7 @@ def main(argv: list[str] | None = None) -> int:
                 hidden_dim=args.hidden_dim,
                 learning_rate=args.learning_rate,
                 td_lambda=args.td_lambda,
+                win_delay_penalty=args.win_delay_penalty,
                 seed=args.seed,
                 model_path=args.model,
                 checkpoint_dir=args.checkpoint_dir,

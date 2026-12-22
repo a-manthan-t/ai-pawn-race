@@ -278,6 +278,25 @@ class FeatureAndModelTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ai.choose_move(model, 1 << 8, 1 << 16, 0)
 
+    def test_win_delay_penalty_prefers_faster_wins(self) -> None:
+        self.assertAlmostEqual(ai._discounted_value(0.0, 0.98), 0.99)
+        self.assertAlmostEqual(ai._discounted_value(0.5, 0.98), 0.5)
+        self.assertAlmostEqual(ai._discounted_value(1.0, 0.98), 0.01)
+        model = ai.ValueNetwork.create(hidden_dim=2, seed=64)
+        state = ((1 << 41) | (1 << 11), 1 << 55, 0)
+        b7 = pr.parse_move(*state, "b7", by_white=True)
+        self.assertIsNotNone(b7)
+        if b7 is None:
+            self.fail("b7 should be legal")
+        with mock.patch.object(ai, "_model_value", return_value=0.5):
+            b7_score = ai._search_move_value(
+                model, *state, b7, 3, discount=0.98
+            )
+            plain = ai._search_move_value(model, *state, b7, 3)
+        self.assertAlmostEqual(b7_score, 0.01 + 0.98 * 0.99, places=9)
+        self.assertLess(b7_score, plain)
+        self.assertGreater(b7_score, 0.9)
+
     def test_ordered_moves_prioritises_promotions_captures_advancement(
         self,
     ) -> None:
@@ -427,7 +446,10 @@ class FeatureAndModelTest(unittest.TestCase):
             for depth in (2, 3):
                 best, best_moves = oracle_moves(model, state, depth)
                 deterministic = ai.choose_move(
-                    model, *state, search_depth=depth
+                    model,
+                    *state,
+                    search_depth=depth,
+                    win_delay_penalty=0.0,
                 )
                 self.assertIn(deterministic, best_moves)
                 for seed in range(4):
@@ -436,6 +458,7 @@ class FeatureAndModelTest(unittest.TestCase):
                         *state,
                         rng=random.Random(seed),
                         search_depth=depth,
+                        win_delay_penalty=0.0,
                     )
                     self.assertIn(tied, best_moves)
                 self.assertAlmostEqual(
@@ -508,6 +531,7 @@ class FeatureAndModelTest(unittest.TestCase):
             rng=None,
             epsilon=0.0,
             search_depth=ai.DEFAULT_SEARCH_DEPTH,
+            win_delay_penalty=ai.DEFAULT_WIN_DELAY_PENALTY,
         )
         with mock.patch.object(ai, "choose_move", return_value=move) as choose:
             ai.self_play_game(
@@ -946,6 +970,22 @@ class StartingPositionTest(unittest.TestCase):
                         black_gap="a",
                         max_plies=2,
                         td_lambda=bad_lambda,  # type: ignore[arg-type]
+                    )
+        for bad_penalty in (-0.1, 1.0, 1.5, float("nan"), True, "0.1"):
+            with self.subTest(win_delay_penalty=bad_penalty):
+                with self.assertRaises(ValueError):
+                    ai.self_play_game(
+                        model,
+                        white_gap="a",
+                        black_gap="a",
+                        max_plies=2,
+                        win_delay_penalty=bad_penalty,  # type: ignore
+                    )
+                with self.assertRaises(ValueError):
+                    ai.choose_move(
+                        model,
+                        *pr.initial_position("a", "a"),
+                        win_delay_penalty=bad_penalty,  # type: ignore
                     )
 
     def test_make_gap_chooser_works_with_pawnrace(self) -> None:
@@ -1779,6 +1819,12 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
             with self.subTest(td_lambda=bad_lambda):
                 with self.assertRaises(ValueError):
                     ai.train(td_lambda=bad_lambda)  # type: ignore[arg-type]
+        for bad_penalty in (-0.1, 1.0, float("nan"), True):
+            with self.subTest(win_delay_penalty=bad_penalty):
+                with self.assertRaises(ValueError):
+                    ai.train(
+                        win_delay_penalty=bad_penalty  # type: ignore[arg-type]
+                    )
         with self.assertRaises(ValueError):
             ai.train(checkpoint_every=-1)
         wrong_model = ai.ValueNetwork.create(input_dim=45, hidden_dim=3)
@@ -1977,7 +2023,11 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
             default(ai.make_gap_chooser, "search_depth"), 2
         )
         self.assertEqual(default(ai.self_play_game, "td_lambda"), 1.0)
+        self.assertEqual(default(ai.choose_move, "win_delay_penalty"), 0.02)
         self.assertEqual(default(ai.train, "td_lambda"), 0.9)
+        self.assertEqual(
+            default(ai.train, "win_delay_penalty"), 0.02
+        )
 
     def test_cli_train_forwards_td_lambda(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
