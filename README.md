@@ -89,9 +89,10 @@ default of `self_play_game`); deeper search is available by calling
 `self_play_game(..., search_depth=...)` directly, or during gameplay through
 `choose_move`/`make_chooser`. The CLI exposes `--td-lambda`; periodic
 checkpoints can be written with `--checkpoint-dir` and `--checkpoint-every`.
-The shipped `ai_model.json` is a generation-700 checkpoint from an earlier
-800-generation, 40-games-per-generation run using Monte-Carlo targets and
-classic L2 Adam, before the current TD(λ)/AdamW defaults.
+The shipped `ai_model.json` is a generation-700 checkpoint from an
+800-generation, 40-games-per-generation run with TD(λ)=0.9, AdamW, and
+`win_delay_penalty=0.02`; it beat the previous shipped model 84–44 at 1-ply,
+72–56 at depth 4, and 20–12 at depth 6 on a 16-opening fixed-gap sample.
 
 ```bash
 # Quick run (default; ~25 seconds here)
@@ -106,7 +107,7 @@ python3 ai.py play B --model ai_model.json
 Training shows an in-place progress bar (in a terminal) with the generation
 count, loss, epsilon, elapsed time, and estimated time remaining; when stdout
 is redirected it prints one log line per generation instead. It writes a
-compact JSON model file (`ai_model.json` is about 41 KB, well under 1 MB). To
+compact JSON model file (`ai_model.json` is about 40 KB, well under 1 MB). To
 plug the model into `pawnrace.play_game` directly:
 
 ```python
@@ -127,10 +128,11 @@ pr.play_game(
 
 ## Demo
 
-Open `game.html` for a browser replay of a 20-ply self-play game from the
-shipped generation-700 checkpoint using 6-ply alpha-beta search, 2-ply gap
-choice, and the win-delay penalty. Black chose gaps `EH` (White missing `e`,
-Black missing `h`) and won by promoting on `f1` on move 10.
+Open `game.html` for a browser replay of a 26-ply self-play game from the
+shipped TD(λ)/win-delay checkpoint using 6-ply alpha-beta search, 2-ply gap
+choice, and the win-delay penalty. Black chose gaps `GA` (White missing `g`,
+Black missing `a`) and won by promoting on `g1` on move 13 (shorter than the
+earlier 32-ply demo).
 
 ## Tests
 
