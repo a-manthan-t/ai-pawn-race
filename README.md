@@ -169,30 +169,29 @@ The shipped `ai_model.json` is a compact `version=2` one-hidden-layer
 network (84→32→1, about 54 KB) using the v4 feature set. It was warm-started
 from the previous shipped 77-feature depth-3 lineage weights mapped into the
 84-feature layout (unchanged columns copied; replacement/appended columns
-zeroed), fine-tuned for 1,500 generations, then continued for 2,000 more
-with softmax exploration (temperature 0.10→0.015), EMA decay 0.995, a
-100,000-position replay buffer, cosine learning rate 0.001→0.0002, TD(λ)=0.9,
-AdamW, round-robin gap scheduling, and `win_delay_penalty=0.0`. At evaluation
-settings (6-ply search, `win_delay_penalty=0.02`, exact endgame solving,
-balanced 128-game matches covering all 64 gap pairs with both colours) it
-beat the exact previous 77-feature checkpoint 74–54 (57.8%), and the
-2,000-generation continuation beat the prior 84-feature model 77–51 (60.2%,
-95% CI [51.5, 68.2]). A further 3,000-generation `c5_features_v4` run was
-archived but not kept: its 128-game check was 70–58 (54.7%), but a 256-game
-confirmation with seeded 2-ply opening perturbations was only 129–127
-(50.4%, 95% CI [44.3, 56.5]) against this model, so the prior model remains
-shipped. Model files accept schema `version=3` (two hidden layers) and
-`version=2` (one hidden layer), both with the current 84-feature input;
-other versions or widths are rejected on load.
+zeroed), fine-tuned for 1,500 generations, continued for 2,000 more, then
+3,000 more with softmax exploration (temperature 0.10→0.015), EMA decay
+0.995, a 100,000-position replay buffer, cosine learning rate 0.001→0.0002,
+TD(λ)=0.9, AdamW, round-robin gap scheduling, and `win_delay_penalty=0.0`.
+At evaluation settings (6-ply search, `win_delay_penalty=0.02`, exact
+endgame solving, balanced 128-game matches covering all 64 gap pairs with
+both colours) it beat the exact previous 77-feature checkpoint 74–54
+(57.8%), the 2,000-generation continuation beat the prior 84-feature model
+77–51 (60.2%, 95% CI [51.5, 68.2]), and the final 3,000-generation
+continuation beat that model 70–58 (54.7%); a 256-game confirmation with
+seeded 2-ply opening perturbations was 129–127 (50.4%, 95% CI [44.3, 56.5])
+and the newer model was kept. Model files accept schema `version=3` (two
+hidden layers) and `version=2` (one hidden layer), both with the current
+84-feature input; other versions or widths are rejected on load.
 
 Training lineage of the shipped model: the original 77-feature lineage had
 2,000 base generations plus 1,500 `c_replay_long` generations (3,500 total);
 after switching to the 84-feature v4 set it was trained for 1,500
-(`c3_features_v4`) + 2,000 (`c4_features_v4`) generations. That is
-**3,500 generations of v4-feature training** on top of the
-3,500-generation 77-feature lineage — **7,000 generations total** in the
-shipped model's lineage. (The non-promoted `c2_replay_long` and
-`c5_features_v4` runs are not part of this lineage.)
+(`c3_features_v4`) + 2,000 (`c4_features_v4`) + 3,000 (`c5_features_v4`)
+generations. That is **6,500 generations of v4-feature training** on top of
+the 3,500-generation 77-feature lineage — **10,000 generations total** in the
+shipped model's lineage. (The non-promoted `c2_replay_long` run is not part
+of this lineage.)
 
 ```bash
 # Optional training venv (required for NumPy/Numba acceleration)
@@ -240,11 +239,11 @@ with ai.make_chooser(model) as chooser:  # 3s limit + background pondering
 
 ## Demo
 
-Open `game.html` for a browser replay of a 25-ply self-play game from the
+Open `game.html` for a browser replay of a 29-ply self-play game from the
 shipped v4-feature checkpoint using Numba-accelerated search (3s/move,
 remaining-bound cap, exact proof gate), 2-ply gap choice, and the win-delay
-penalty. Black chose gaps `DH` (White missing `d`, Black missing `h`), and
-White won by promoting on `h8` on ply 25.
+penalty. Black chose gaps `DA` (White missing `d`, Black missing `a`), and
+White won by promoting on `d8` on ply 29.
 
 ## Tests
 

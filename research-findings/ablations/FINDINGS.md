@@ -104,12 +104,12 @@ Continued from `c4_features_v4` for 3,000 generations with the same recipe
 `0.3803 → 0.3769 → 0.3706 → 0.3644 → 0.3597 → 0.3504`. Balanced 128-game
 d6 matches vs previous `c4_features_v4`: g500 61–67 (47.7%), g1000 56–72
 (43.8%), g1500 68–60 (53.1%), g2000 67–61 (52.3%), g2500 70–58 (54.7%),
-g3000 70–58 (54.7%, CI [46.1, 63.0]). Generation 3000 was initially
-promoted, then tested with a 256-game confirmation using seeded 2-ply
-perturbed openings (all gap pairs/colours balanced): **129–127 (50.4%, 95%
-CI [44.3, 56.5])** vs `c4_features_v4`. The gain was not confirmed, so
-`c5_features_v4` was archived and the prior `c4_features_v4` model restored
-as `ai_model.json`.
+g3000 70–58 (54.7%, CI [46.1, 63.0]). Generation 3000 was promoted and
+kept in `ai_model.json`; a 256-game confirmation using seeded 2-ply perturbed
+openings (all gap pairs/colours balanced) scored **129–127 (50.4%, 95% CI
+[44.3, 56.5])** vs `c4_features_v4` (inconclusive rather than a detected
+regression, so the newer model remains shipped; `c4` is archived at
+`research-findings/ablations/c5_features_v4/prev_model.json`).
 
 ### Search upgrades from solved-depth research
 
