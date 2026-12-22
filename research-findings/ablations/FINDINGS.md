@@ -40,6 +40,7 @@ fixing a root reorder return bug found in review.
 | `c_replay_long` vs `a_softmax` | 69–59 | 53.9% | [45.3, 62.3] |
 | `c_replay_long` vs `b_ema` | 74–54 | 57.8% | [49.2, 66.0] |
 | `c_replay_long` vs `d_d6_polish` | 73–55 | 57.0% | [48.4, 65.3] |
+| `c2_replay_long` vs `c_replay_long` | 61–67 | 47.7% | [39.2, 56.3] |
 | `c_g500` vs `c_final` | 59–69 | 46.1% | [37.7, 54.7] |
 | `c_g1000` vs `c_final` | 60–68 | 46.9% | [38.4, 55.5] |
 
@@ -47,6 +48,15 @@ All comparisons above use the fixed evaluator. Earlier ad-hoc numbers
 produced before that fix and before the old shipped model was replaced are
 discarded. The retained closest prior v3 candidate, `d3_2layer`, is beaten
 57.0% by the promoted model.
+
+### Additional continuation (`c2_replay_long`)
+
+A further 1,500 generations with the same c_replay_long recipe (seed 105,
+continuing from `c_replay_long`) trained in 101.3 s (60,000 games, 1,579,650
+fresh examples) and reached final loss 0.3385 / last-50 loss 0.3468, with
+quarterly loss means still decreasing. Head-to-head at shipped settings it
+scored 61–67 (47.7%, CI [39.2, 56.3]) against `c_replay_long`, so it was not
+promoted. `c_replay_long` remains the shipped model.
 
 ## Gameplay Changes
 
