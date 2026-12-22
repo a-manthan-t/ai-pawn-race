@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pawn Race — demo game</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: radial-gradient(circle at 20% 10%, #26344a, #10151f 60%);
+    color: #e8edf5; padding: 24px;
+  }
+  main { width: min(960px, 100%); display: grid; gap: 22px; grid-template-columns: minmax(280px, 520px) 1fr; align-items: start; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+  h1 { margin: 0 0 4px; font-size: 1.55rem; letter-spacing: -0.02em; }
+  .sub { margin: 0; color: #9fb0c8; font-size: 0.92rem; }
+  .board-wrap { position: relative; padding: 12px; border-radius: 16px; background: #141b27; box-shadow: 0 24px 60px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.06); }
+  .board { display: grid; grid-template-columns: repeat(8, 1fr); aspect-ratio: 1; border-radius: 8px; overflow: hidden; }
+  .sq { position: relative; display: grid; place-items: center; user-select: none; }
+  .light { background: #eadfc8; }
+  .dark { background: #a8795a; }
+  .sq .coord { position: absolute; font-size: clamp(8px, 1.4vw, 11px); font-weight: 700; opacity: .58; }
+  .sq .file { bottom: 3px; right: 4px; }
+  .sq .rank { top: 3px; left: 4px; }
+  .light .coord { color: #6e4f38; }
+  .dark .coord { color: #f3e7d4; }
+  .pawn { width: 68%; aspect-ratio: 1; border-radius: 50% 50% 42% 42%; position: relative;
+    box-shadow: 0 4px 10px rgba(0,0,0,.35); transition: transform .15s ease; z-index: 1; }
+  .pawn::before { content: ""; position: absolute; width: 46%; aspect-ratio: 1; border-radius: 50%; top: -10%; left: 27%; background: inherit; box-shadow: inherit; }
+  .pawn.white { background: linear-gradient(145deg, #fff, #cfd6df); border: 2px solid #f8fafc; }
+  .pawn.black { background: linear-gradient(145deg, #3d4756, #0b0f15); border: 2px solid #1f2631; }
+  .sq.changed::after { content: ""; position: absolute; inset: 6%; border-radius: 10px; box-shadow: inset 0 0 0 3px rgba(255, 213, 79, .9); background: rgba(255, 213, 79, .16); }
+  .panel { display: grid; gap: 14px; }
+  .card { background: rgba(20, 27, 39, .88); border: 1px solid rgba(255,255,255,.08); border-radius: 14px; padding: 16px; }
+  .status { font-size: 1.05rem; font-weight: 650; min-height: 1.4em; }
+  .status .win { color: #7ee787; }
+  .meta { color: #9fb0c8; font-size: .88rem; margin-top: 6px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { border: 1px solid rgba(255,255,255,.14); background: #1d2938; color: #e8edf5; border-radius: 9px; padding: 9px 13px; font: inherit; cursor: pointer; }
+  button:hover { background: #27384d; }
+  button.primary { background: #2f6fed; border-color: #2f6fed; }
+  button.primary:hover { background: #3d7bf2; }
+  .moves { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; max-height: 230px; overflow: auto; }
+  .moves button { padding: 6px 8px; text-align: left; font-variant-numeric: tabular-nums; font-size: .86rem; }
+  .moves button.active { background: #2f6fed; border-color: #2f6fed; }
+  .moves button .num { opacity: .65; margin-right: 5px; }
+  .hint { color: #8596ae; font-size: .82rem; line-height: 1.45; }
+  code { background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <div class="board-wrap">
+      <div class="board" id="board" aria-label="Pawn Race chessboard"></div>
+    </div>
+  </section>
+  <section class="panel">
+    <div>
+      <h1>Pawn Race</h1>
+      <p class="sub">Recorded self-play demo from the trained 60→32→1 value network with 6-ply alpha-beta search (generation-700 checkpoint).</p>
+    </div>
+    <div class="card">
+      <div class="status" id="status"></div>
+      <div class="meta" id="meta"></div>
+    </div>
+    <div class="card">
+      <div class="controls">
+        <button id="first" title="Jump to start">⏮ Start</button>
+        <button id="prev" title="Previous position">◀ Prev</button>
+        <button id="play" class="primary">▶ Play</button>
+        <button id="next" title="Next position">Next ▶</button>
+        <button id="last" title="Jump to end">End ⏭</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="moves" id="moves"></div>
+    </div>
+    <div class="hint" id="hint"></div>
+  </section>
+</main>
+<script>
+const GAME = {"gaps":"EH","moves":[{"san":"f4","byWhite":true,"promoted":false},{"san":"f5","byWhite":false,"promoted":false},{"san":"c4","byWhite":true,"promoted":false},{"san":"c5","byWhite":false,"promoted":false},{"san":"h3","byWhite":true,"promoted":false},{"san":"b6","byWhite":false,"promoted":false},{"san":"b3","byWhite":true,"promoted":false},{"san":"e6","byWhite":false,"promoted":false},{"san":"g3","byWhite":true,"promoted":false},{"san":"a6","byWhite":false,"promoted":false},{"san":"g4","byWhite":true,"promoted":false},{"san":"e5","byWhite":false,"promoted":false},{"san":"b4","byWhite":true,"promoted":false},{"san":"exf4","byWhite":false,"promoted":false},{"san":"a3","byWhite":true,"promoted":false},{"san":"f3","byWhite":false,"promoted":false},{"san":"d3","byWhite":true,"promoted":false},{"san":"d6","byWhite":false,"promoted":false},{"san":"a4","byWhite":true,"promoted":false},{"san":"g6","byWhite":false,"promoted":false},{"san":"d4","byWhite":true,"promoted":false},{"san":"a5","byWhite":false,"promoted":false},{"san":"h4","byWhite":true,"promoted":false},{"san":"b5","byWhite":false,"promoted":false},{"san":"d5","byWhite":true,"promoted":false},{"san":"g5","byWhite":false,"promoted":false},{"san":"h5","byWhite":true,"promoted":false},{"san":"f4","byWhite":false,"promoted":false},{"san":"h6","byWhite":true,"promoted":false},{"san":"f2","byWhite":false,"promoted":false},{"san":"h7","byWhite":true,"promoted":false},{"san":"f1","byWhite":false,"promoted":true}],"snapshots":[["........","BBBBBBB.","........","........","........","........","WWWW.WWW","........"],["........","BBBBBBB.","........","........",".....W..","........","WWWW..WW","........"],["........","BBBBB.B.","........",".....B..",".....W..","........","WWWW..WW","........"],["........","BBBBB.B.","........",".....B..","..W..W..","........","WW.W..WW","........"],["........","BB.BB.B.","........","..B..B..","..W..W..","........","WW.W..WW","........"],["........","BB.BB.B.","........","..B..B..","..W..W..",".......W","WW.W..W.","........"],["........","B..BB.B.",".B......","..B..B..","..W..W..",".......W","WW.W..W.","........"],["........","B..BB.B.",".B......","..B..B..","..W..W..",".W.....W","W..W..W.","........"],["........","B..B..B.",".B..B...","..B..B..","..W..W..",".W.....W","W..W..W.","........"],["........","B..B..B.",".B..B...","..B..B..","..W..W..",".W....WW","W..W....","........"],["........","...B..B.","BB..B...","..B..B..","..W..W..",".W....WW","W..W....","........"],["........","...B..B.","BB..B...","..B..B..","..W..WW.",".W.....W","W..W....","........"],["........","...B..B.","BB......","..B.BB..","..W..WW.",".W.....W","W..W....","........"],["........","...B..B.","BB......","..B.BB..",".WW..WW.",".......W","W..W....","........"],["........","...B..B.","BB......","..B..B..",".WW..BW.",".......W","W..W....","........"],["........","...B..B.","BB......","..B..B..",".WW..BW.","W......W","...W....","........"],["........","...B..B.","BB......","..B..B..",".WW...W.","W....B.W","...W....","........"],["........","...B..B.","BB......","..B..B..",".WW...W.","W..W.B.W","........","........"],["........","......B.","BB.B....","..B..B..",".WW...W.","W..W.B.W","........","........"],["........","......B.","BB.B....","..B..B..","WWW...W.","...W.B.W","........","........"],["........","........","BB.B..B.","..B..B..","WWW...W.","...W.B.W","........","........"],["........","........","BB.B..B.","..B..B..","WWWW..W.",".....B.W","........","........"],["........","........",".B.B..B.","B.B..B..","WWWW..W.",".....B.W","........","........"],["........","........",".B.B..B.","B.B..B..","WWWW..WW",".....B..","........","........"],["........","........","...B..B.","BBB..B..","WWWW..WW",".....B..","........","........"],["........","........","...B..B.","BBBW.B..","WWW...WW",".....B..","........","........"],["........","........","...B....","BBBW.BB.","WWW...WW",".....B..","........","........"],["........","........","...B....","BBBW.BBW","WWW...W.",".....B..","........","........"],["........","........","...B....","BBBW..BW","WWW..BW.",".....B..","........","........"],["........","........","...B...W","BBBW..B.","WWW..BW.",".....B..","........","........"],["........","........","...B...W","BBBW..B.","WWW..BW.","........",".....B..","........"],["........",".......W","...B....","BBBW..B.","WWW..BW.","........",".....B..","........"],["........",".......W","...B....","BBBW..B.","WWW..BW.","........","........",".....B.."]],"winner":"Black"};
+const lastMove = GAME.moves[GAME.moves.length - 1];
+document.getElementById("hint").innerHTML =
+  "Gaps: White missing <code>" + GAME.gaps[0].toLowerCase() +
+  "</code>, Black missing <code>" + GAME.gaps[1].toLowerCase() +
+  "</code>. Moves use the protocol SAN: <code>a4</code> quiet, " +
+  "<code>axb4</code> capture. The last move is " +
+  (lastMove.byWhite ? "White's " : "Black's ") +
+  "<code>" + lastMove.san + "</code>, " +
+  (lastMove.promoted
+    ? "promoting a pawn and ending the game."
+    : "leaving the opponent with no legal move.");
+const files = "abcdefgh";
+const board = document.getElementById("board");
+const statusEl = document.getElementById("status");
+const metaEl = document.getElementById("meta");
+const movesEl = document.getElementById("moves");
+const playBtn = document.getElementById("play");
+let ply = 0;
+let timer = null;
+
+function coords(squareIndex) { // squareIndex 0 = a1, 63 = h8
+  return files[squareIndex & 7] + (Math.floor(squareIndex / 8) + 1);
+}
+
+function render() {
+  const snap = GAME.snapshots[ply];
+  const prev = ply > 0 ? GAME.snapshots[ply - 1] : null;
+  board.innerHTML = "";
+  // Display rank 8 down to rank 1; each snapshot row array is already rank 8..1.
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const rank = 7 - row;
+      const idx = rank * 8 + col;
+      const sq = document.createElement("div");
+      sq.className = "sq " + ((row + col) % 2 === 0 ? "light" : "dark");
+      const piece = snap[row][col];
+      if (prev && prev[row][col] !== piece) sq.classList.add("changed");
+      if (row === 7) {
+        const f = document.createElement("span");
+        f.className = "coord file"; f.textContent = files[col]; sq.appendChild(f);
+      }
+      if (col === 0) {
+        const r = document.createElement("span");
+        r.className = "coord rank"; r.textContent = String(rank + 1); sq.appendChild(r);
+      }
+      if (piece === "W" || piece === "B") {
+        const p = document.createElement("div");
+        p.className = "pawn " + (piece === "W" ? "white" : "black");
+        sq.appendChild(p);
+      }
+      board.appendChild(sq);
+    }
+  }
+  if (ply === 0) {
+    statusEl.textContent = "Start of game — White to move";
+  } else if (ply === GAME.moves.length) {
+    const last = GAME.moves[ply - 1];
+    const detail = last.promoted
+      ? (last.byWhite ? "White" : "Black") + " promotes with " + last.san
+      : (last.byWhite ? "Black" : "White") + " has no legal move after " + last.san;
+    statusEl.innerHTML = '<span class="win">' + GAME.winner + " wins</span> — " + detail;
+  } else {
+    const last = GAME.moves[ply - 1];
+    statusEl.textContent = (last.byWhite ? "White" : "Black") + " played " + last.san;
+  }
+  const nextTurn = ply >= GAME.moves.length ? "game over" : (GAME.moves[ply].byWhite ? "White to move" : "Black to move");
+  metaEl.textContent = "Position " + ply + " / " + GAME.moves.length + " · " + nextTurn;
+  for (const btn of movesEl.querySelectorAll("button")) {
+    btn.classList.toggle("active", Number(btn.dataset.ply) === ply);
+  }
+  playBtn.textContent = timer ? "⏸ Pause" : "▶ Play";
+  playBtn.disabled = ply === GAME.moves.length && !timer;
+}
+
+function buildMoves() {
+  movesEl.innerHTML = "";
+  const start = document.createElement("button");
+  start.dataset.ply = "0"; start.innerHTML = '<span class="num">0</span>start';
+  start.addEventListener("click", () => { stop(); ply = 0; render(); });
+  movesEl.appendChild(start);
+  GAME.moves.forEach((m, i) => {
+    const b = document.createElement("button");
+    b.dataset.ply = String(i + 1);
+    b.innerHTML = '<span class="num">' + (i + 1) + '.</span>' + m.san;
+    b.title = (m.byWhite ? "White" : "Black") + " plays " + m.san;
+    b.addEventListener("click", () => { stop(); ply = i + 1; render(); });
+    movesEl.appendChild(b);
+  });
+}
+
+function stop() {
+  if (timer) { clearInterval(timer); timer = null; }
+}
+function togglePlay() {
+  if (timer) { stop(); render(); return; }
+  if (ply >= GAME.moves.length) ply = 0;
+  timer = setInterval(() => {
+    if (ply >= GAME.moves.length) { stop(); render(); return; }
+    ply += 1; render();
+  }, 650);
+  render();
+}
+document.getElementById("first").addEventListener("click", () => { stop(); ply = 0; render(); });
+document.getElementById("prev").addEventListener("click", () => { stop(); ply = Math.max(0, ply - 1); render(); });
+document.getElementById("next").addEventListener("click", () => { stop(); ply = Math.min(GAME.moves.length, ply + 1); render(); });
+document.getElementById("last").addEventListener("click", () => { stop(); ply = GAME.moves.length; render(); });
+playBtn.addEventListener("click", togglePlay);
+buildMoves();
+render();
+</script>
+</body>
+</html>
