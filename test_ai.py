@@ -445,6 +445,7 @@ class FeatureAndModelTest(unittest.TestCase):
             max_depth=2,
             time_limit=0.1,
             stop_event=None,
+            exact_win_budget=0,
         )
 
     def test_unbounded_and_backend_validation(self) -> None:
@@ -532,6 +533,12 @@ class FeatureAndModelTest(unittest.TestCase):
                 time_limit=None,
                 stop_event=None,
             )
+        for bad in (-1, 1.5, True, "5"):
+            with self.subTest(node_budget=bad):
+                with self.assertRaises(ValueError):
+                    backend.choose_exact_winning_move(
+                        *state, bad  # type: ignore[arg-type]
+                    )
         start = time.monotonic()
         move = ai.choose_move(
             model,
@@ -622,6 +629,132 @@ class FeatureAndModelTest(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "ok")
+
+    def test_remaining_bound_and_exact_gate(self) -> None:
+        initial = pr.initial_position("a", "a")
+        us, them, _ = initial
+        self.assertEqual(ai.remaining_play_bound(us, them), 84)
+        rng = random.Random(77)
+        state = initial
+        last_bound = 84
+        for _ in range(20):
+            moves = pr.generate_moves(*state)
+            if not moves:
+                break
+            state = pr.make_child(*state, rng.choice(moves))
+            bound = ai.remaining_play_bound(state[0], state[1])
+            self.assertLess(bound, last_bound)
+            last_bound = bound
+        # Pure-Python iterative deepening stops at the remaining-play bound.
+        model = ai.ValueNetwork.create(hidden_dim=2, seed=210)
+        small_state = (
+            (1 << 48) | (1 << 9),
+            (1 << 50) | (1 << 51),
+            0,
+        )
+        bound = ai.remaining_play_bound(small_state[0], small_state[1])
+        start = time.monotonic()
+        move = ai.choose_move(
+            model,
+            *small_state,
+            search_depth=None,
+            exact_endgame=False,
+            time_limit=5.0,
+        )
+        self.assertLess(time.monotonic() - start, 1.0)
+        self.assertIn(move, pr.generate_moves(*small_state))
+        if ai.NumbaPlayBackend is not None:
+            backend = ai.NumbaPlayBackend(model, discount=0.98)
+            start = time.monotonic()
+            move = backend.choose_move(
+                *small_state,
+                max_depth=None,
+                time_limit=2.0,
+                stop_event=None,
+            )
+            self.assertLess(time.monotonic() - start, 1.0)
+            self.assertLessEqual(backend.last_completed_depth, bound)
+            self.assertTrue(backend._exact_ready_event.wait(10.0))
+            self.assertTrue(backend.exact_ready)
+            # Exact solver gate returns a proven winning move.
+            winning_state = (1 << 48, 1 << 55, 0)
+            move = backend.choose_move(
+                *winning_state,
+                max_depth=2,
+                time_limit=0.5,
+                stop_event=None,
+                exact_win_budget=20_000,
+            )
+            self.assertTrue(backend.last_exact_move)
+            self.assertTrue(move[1] & pr.RANK_8)
+            self.assertIn(move, pr.generate_moves(*winning_state))
+            # Exact gate obeys stop_event and huge budgets/deadlines safely.
+            stop = threading.Event()
+            stop.set()
+            opening = pr.initial_position("c", "f")
+            start = time.monotonic()
+            move = backend.choose_move(
+                *opening,
+                max_depth=2,
+                time_limit=0.05,
+                stop_event=stop,
+                exact_win_budget=2_000_000,
+            )
+            self.assertLess(time.monotonic() - start, 0.5)
+            self.assertFalse(backend.last_exact_move)
+            self.assertIn(move, pr.generate_moves(*opening))
+            start = time.monotonic()
+            move = backend.choose_move(
+                *opening,
+                max_depth=None,
+                time_limit=0.05,
+                stop_event=None,
+                exact_win_budget=10**19,
+            )
+            self.assertLess(time.monotonic() - start, 0.5)
+            self.assertIn(move, pr.generate_moves(*opening))
+
+    def test_chooser_enables_exact_gate_after_min_ply(self) -> None:
+        model = ai.ValueNetwork.load(
+            Path(ai.__file__).with_name("ai_model.json")
+        )
+        state = pr.initial_position("a", "a")
+        move = pr.generate_moves(*state)[0]
+        budgets: list[int] = []
+
+        def fake_choose_move(
+            model_arg: object,
+            us: int,
+            them: int,
+            ep: int,
+            **kwargs: object,
+        ) -> pr.Move:
+            budgets.append(int(kwargs["exact_win_budget"]))
+            return move
+
+        backend = mock.Mock()
+        backend.exact_ready = False
+        with mock.patch.object(
+            ai, "_make_numba_backend", return_value=backend
+        ), mock.patch.object(
+            ai, "choose_move", side_effect=fake_choose_move
+        ):
+            chooser = ai.make_chooser(
+                model,
+                time_limit=0.5,
+                ponder=False,
+                use_numba=True,
+                exact_gate=True,
+            )
+            self.addCleanup(chooser.close)
+            for _ in range(5):
+                chooser(*state)
+            backend.exact_ready = True
+            chooser(*state)
+        self.assertEqual(
+            budgets,
+            [0, 0, 0, 0, 0, ai.EXACT_GATE_NODE_BUDGET],
+        )
 
     def test_ponder_forwards_numba_backend_and_no_time_limit(self) -> None:
         model = ai.ValueNetwork.load(
@@ -2206,6 +2339,7 @@ class GameplayIntegrationTest(unittest.TestCase):
         )
         self.assertEqual(ai.DEFAULT_MOVE_TIME_LIMIT, 3.0)
         self.assertTrue(default(ai.make_chooser, "use_numba"))
+        self.assertTrue(default(ai.make_chooser, "exact_gate"))
         self.assertEqual(
             default(ai.make_chooser, "time_limit"),
             ai.DEFAULT_MOVE_TIME_LIMIT,

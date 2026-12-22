@@ -1272,6 +1272,8 @@ def _gen_ordered(us: int, them: int, ep: int) -> list[pr.Move]:
 _TT_EXACT, _TT_LOWER, _TT_UPPER = 0, 1, 2
 _TT_MAX_ENTRIES = 250_000
 EXACT_ENDGAME_MAX_PAWNS = 4
+EXACT_GATE_MIN_PLY = 8
+EXACT_GATE_NODE_BUDGET = 20_000
 _PackedWeights = tuple[
     tuple[tuple[tuple[float, ...], float], ...],
     tuple[tuple[tuple[float, ...], float, float], ...],
@@ -1519,6 +1521,72 @@ def _unstoppable_win_plies(us: int, them: int) -> int:
     if own_best <= opp_lb:
         return 2 * own_best - 1
     return 0
+
+
+def _remaining_play_bound(us: int, them: int) -> int:
+    """Return a sound upper bound on remaining plies before promotion/end."""
+    total = 0
+    bits = us
+    while bits:
+        bit = bits & -bits
+        bits ^= bit
+        total += 7 - ((bit.bit_length() - 1) >> 3)
+    bits = them
+    while bits:
+        bit = bits & -bits
+        bits ^= bit
+        total += (bit.bit_length() - 1) >> 3
+    return total
+
+
+remaining_play_bound = _remaining_play_bound
+
+
+def _unstoppable_winning_move(
+    us: int, them: int, ep: int
+) -> pr.Move | None:
+    """Return a legal move advancing the proven unstoppable passer."""
+    occupied = us | them
+    cones = _OWN_INTERCEPT_CONE
+    above = _ABOVE_SAME_FILE_T
+    own_best = 99
+    best_sq = -1
+    bits = us
+    while bits:
+        bit = bits & -bits
+        bits ^= bit
+        square = bit.bit_length() - 1
+        if not (occupied & above[square]) and not (them & cones[square]):
+            rank = square >> 3
+            dist = 7 - rank - (1 if rank == 1 else 0)
+            if dist < own_best:
+                own_best = dist
+                best_sq = square
+    if best_sq < 0:
+        return None
+    opp_lb = 99
+    bits = them
+    while bits:
+        bit = bits & -bits
+        bits ^= bit
+        square = bit.bit_length() - 1
+        rank = square >> 3
+        dist = rank - (1 if rank == 6 else 0)
+        if dist < opp_lb:
+            opp_lb = dist
+    if own_best > opp_lb:
+        return None
+    bit = 1 << best_sq
+    rank = best_sq >> 3
+    target = (bit << 16) if rank == 1 else (bit << 8)
+    moves = pr.generate_moves(us, them, ep)
+    for move in moves:
+        if move[0] == bit and move[1] == target:
+            return move
+    for move in moves:
+        if move[0] == bit and (move[1] & pr.RANK_8):
+            return move
+    return None
 
 
 _DEFAULT_UNSTOPPABLE_WIN_PLIES = _unstoppable_win_plies
@@ -1886,6 +1954,7 @@ def choose_move(
     time_limit: float | None = DEFAULT_MOVE_TIME_LIMIT,
     stop_event: threading.Event | None = None,
     numba_backend: object | None = None,
+    exact_win_budget: int = 0,
 ) -> pr.Move:
     """Pick the legal move with the highest estimated win probability.
 
@@ -1918,22 +1987,43 @@ def choose_move(
     deterministic deeper search through :class:`NumbaPlayBackend`
     (the Numba backend owns its own persistent tables, so supplied ``tt``,
     ``hints`` and ``memo`` are used only on the pure-Python path).
+    ``exact_win_budget`` (non-negative integer, default 0) asks the Numba
+    backend to attempt a bounded exact win/loss proof before search and play
+    a proven winning move when found; it obeys the same ``time_limit`` and
+    ``stop_event`` cancellation as search and is a no-op on the pure-Python
+    path.  Callers using a very large budget should supply ``time_limit`` or
+    ``stop_event`` so the proof remains cancellable.  ``numba_backend.last_exact_move``
+    records whether the gate fired.
 
     Raises:
         ValueError: If ``epsilon`` is outside ``[0, 1]``, ``search_depth``
             is neither None nor a positive integer, ``win_delay_penalty`` is
             outside ``[0, 1)``, ``time_limit`` is not a positive number or
             None, unbounded search has neither a time limit nor a stop event,
-            or no legal move exists in the position.
+            ``exact_win_budget`` is not a non-negative integer, or no legal
+            move exists in the position.
     """
     _validate_epsilon(epsilon)
     _validate_optional_search_depth(search_depth)
     _validate_win_delay_penalty(win_delay_penalty)
     _validate_time_limit(time_limit)
+    if (
+        isinstance(exact_win_budget, bool)
+        or not isinstance(exact_win_budget, int)
+        or exact_win_budget < 0
+    ):
+        raise ValueError(
+            "exact_win_budget must be a non-negative integer"
+        )
     if search_depth is None and time_limit is None and stop_event is None:
         raise ValueError(
             "unbounded search requires time_limit or stop_event"
         )
+    if numba_backend is not None:
+        try:
+            numba_backend.last_exact_move = False
+        except Exception:
+            pass
     discount = 1.0 - win_delay_penalty
     if (
         numba_backend is not None
@@ -1968,6 +2058,7 @@ def choose_move(
             max_depth=search_depth,
             time_limit=time_limit,
             stop_event=stop_event,
+            exact_win_budget=exact_win_budget,
         )
     if search_depth == 1:
         moves = pr.generate_moves(us, them, ep)
@@ -2041,6 +2132,7 @@ def choose_move(
             memo = {}
         best_move = ordered[0]
         best_value = -1.0
+        remaining_bound = _remaining_play_bound(us, them)
         depth = 0
         while search_depth is None or depth < search_depth:
             depth += 1
@@ -2114,7 +2206,7 @@ def choose_move(
                     move for move, score in scored if score == best_value
                 ]
                 best_move = rng.choice(best_moves)
-            if best_value >= 1.0:
+            if best_value >= 1.0 or depth >= remaining_bound:
                 break
         return best_move
 
@@ -2201,6 +2293,8 @@ _NB_CHILD_WINDOW = None
 _NB_TT_KEY = None
 _NB_ENCODE_MOVE = None
 _NB_MLP2_PREDICT = None
+_NB_MSB64 = None
+_NB_MIX64 = None
 _NB_HELPERS_READY = False
 
 
@@ -2210,7 +2304,8 @@ def _ensure_numba_play_helpers() -> bool:
     global _NB_GEN_ORDERED, _NB_APPLY_MOVE, _NB_HAS_LEGAL_MOVE
     global _NB_FILL_FEATURES, _NB_CANONICAL_EP, _NB_HAS_IMMEDIATE_WIN
     global _NB_UNSTOPPABLE_WIN_PLIES, _NB_CHILD_WINDOW, _NB_TT_KEY
-    global _NB_ENCODE_MOVE, _NB_MLP2_PREDICT, _NB_HELPERS_READY
+    global _NB_ENCODE_MOVE, _NB_MLP2_PREDICT, _NB_MSB64, _NB_MIX64
+    global _NB_HELPERS_READY
     if _NB_HELPERS_READY:
         return True
     if _njit is None or _np is None:
@@ -2239,6 +2334,8 @@ def _ensure_numba_play_helpers() -> bool:
         _NB_TT_KEY = _train._tt_key_nb
         _NB_ENCODE_MOVE = _train._encode_move_nb
         _NB_MLP2_PREDICT = _train._mlp_predict_buf_nb
+        _NB_MSB64 = _train._msb64
+        _NB_MIX64 = _train._mix64_nb
     except AttributeError:
         traceback.print_exc(file=sys.stderr)
         return False
@@ -2262,6 +2359,165 @@ if _njit is not None:
         exp_val = math.exp(logit)
         return exp_val / (1.0 + exp_val)
 
+
+    @_njit(nogil=True, cache=True)
+    def _NB_REMAINING_BOUND(us, them):
+        total = _np.int64(0)
+        bits = us
+        while bits:
+            bit = bits & (_NB_U64_0 - bits)
+            bits ^= bit
+            sq = _NB_MSB64(bit)
+            total += 7 - (sq >> 3)
+        bits = them
+        while bits:
+            bit = bits & (_NB_U64_0 - bits)
+            bits ^= bit
+            sq = _NB_MSB64(bit)
+            total += sq >> 3
+        return total
+
+    @_njit(nogil=True, cache=True)
+    def _NB_STATE_HASH(us, them, ep):
+        h = (
+            us
+            ^ (them * _NB_U64(0x9E3779B97F4A7C15))
+            ^ (ep * _NB_U64(0xC2B2AE3D27D4EB4F))
+        )
+        return _NB_MIX64(h)
+
+    @_njit(nogil=True)
+    def _NB_EXACT_WIN(
+        us, them, ep,
+        tt_hash, tt_us, tt_them, tt_ep, tt_flag, tt_move,
+        counter, use_unstoppable, control,
+    ):
+        if control[0] != 0.0:
+            return _np.int64(-1)
+        counter[0] -= 1
+        if counter[0] < 0:
+            return _np.int64(-1)
+        if us == _NB_U64_0:
+            return _np.int64(0)
+        ep = _NB_CANONICAL_EP(ep, us)
+        if them == _NB_U64_0:
+            return (
+                _np.int64(1)
+                if _NB_HAS_LEGAL_MOVE(us, them, ep)
+                else _np.int64(0)
+            )
+        if _NB_HAS_IMMEDIATE_WIN(us, them):
+            return _np.int64(1)
+        if use_unstoppable and _NB_UNSTOPPABLE_WIN_PLIES(us, them) != 0:
+            return _np.int64(1)
+        mask = _NB_U64(tt_hash.shape[0] - 1)
+        key = _NB_STATE_HASH(us, them, ep)
+        idx = _np.int64(key & mask)
+        move_code = _np.int32(-1)
+        if tt_flag[idx] != _np.int8(0):
+            if (
+                tt_us[idx] == us
+                and tt_them[idx] == them
+                and tt_ep[idx] == ep
+            ):
+                return (
+                    _np.int64(1)
+                    if tt_flag[idx] == _np.int8(2)
+                    else _np.int64(0)
+                )
+            move_code = tt_move[idx]
+        moves = _np.empty((64, 3), dtype=_np.uint64)
+        num = _NB_GEN_ORDERED(us, them, ep, moves)
+        if num == 0:
+            tt_hash[idx] = key
+            tt_us[idx] = us
+            tt_them[idx] = them
+            tt_ep[idx] = ep
+            tt_flag[idx] = _np.int8(1)
+            tt_move[idx] = _np.int32(-1)
+            return _np.int64(0)
+        if move_code >= _np.int32(0):
+            code = int(move_code)
+            target_from = _NB_U64_1 << _NB_U64(code & 63)
+            target_to = _NB_U64_1 << _NB_U64((code >> 6) & 63)
+            target_flags = _NB_U64((code >> 12) & 7)
+            for k in range(num):
+                if (
+                    moves[k, 0] == target_from
+                    and moves[k, 1] == target_to
+                    and moves[k, 2] == target_flags
+                ):
+                    if k != 0:
+                        for col in range(3):
+                            tmp = moves[0, col]
+                            moves[0, col] = moves[k, col]
+                            moves[k, col] = tmp
+                    break
+        for k in range(num):
+            fb = moves[k, 0]
+            tb = moves[k, 1]
+            fl = moves[k, 2]
+            if tb & _NB_RANK_8:
+                tt_hash[idx] = key
+                tt_us[idx] = us
+                tt_them[idx] = them
+                tt_ep[idx] = ep
+                tt_flag[idx] = _np.int8(2)
+                tt_move[idx] = _NB_ENCODE_MOVE(fb, tb, fl)
+                return _np.int64(1)
+            c_us, c_them, c_ep = _NB_APPLY_MOVE(
+                us, them, ep, fb, tb, fl
+            )
+            if not _NB_HAS_LEGAL_MOVE(c_us, c_them, c_ep):
+                tt_hash[idx] = key
+                tt_us[idx] = us
+                tt_them[idx] = them
+                tt_ep[idx] = ep
+                tt_flag[idx] = _np.int8(2)
+                tt_move[idx] = _NB_ENCODE_MOVE(fb, tb, fl)
+                return _np.int64(1)
+            child = _NB_EXACT_WIN(
+                c_us, c_them, c_ep,
+                tt_hash, tt_us, tt_them, tt_ep, tt_flag, tt_move,
+                counter, use_unstoppable, control,
+            )
+            if child < 0:
+                return _np.int64(-1)
+            if child == 0:
+                tt_hash[idx] = key
+                tt_us[idx] = us
+                tt_them[idx] = them
+                tt_ep[idx] = ep
+                tt_flag[idx] = _np.int8(2)
+                tt_move[idx] = _NB_ENCODE_MOVE(fb, tb, fl)
+                return _np.int64(1)
+        tt_hash[idx] = key
+        tt_us[idx] = us
+        tt_them[idx] = them
+        tt_ep[idx] = ep
+        tt_flag[idx] = _np.int8(1)
+        tt_move[idx] = _NB_ENCODE_MOVE(
+            moves[0, 0], moves[0, 1], moves[0, 2]
+        )
+        return _np.int64(0)
+
+    @_njit(nogil=True, cache=True)
+    def _NB_LOOKUP_MOVE(
+        us, them, ep, tt_hash, tt_us, tt_them, tt_ep, tt_flag, tt_move
+    ):
+        if us == _NB_U64_0:
+            return _np.int32(-1)
+        ep = _NB_CANONICAL_EP(ep, us)
+        key = _NB_STATE_HASH(us, them, ep)
+        idx = _np.int64(key & _NB_U64(tt_hash.shape[0] - 1))
+        if tt_flag[idx] != _np.int8(0):
+            if (
+                tt_us[idx] == us
+                and tt_them[idx] == them
+                and tt_ep[idx] == ep
+            ):
+                return tt_move[idx]
+        return _np.int32(-1)
 
     @_njit(nogil=True, cache=True)
     def _NB_SEARCH_ITER(
@@ -2650,6 +2906,7 @@ if _njit is not None:
         f_proven_lb = _np.empty(max_stack, dtype=_np.float64)
         is_undisc = discount == 1.0
         half_gap = 0.5 * (1.0 - discount)
+        remaining_bound = _NB_REMAINING_BOUND(us, them)
         for depth in range(1, max_depth + 1):
             if control[0] != 0.0:
                 break
@@ -2710,7 +2967,7 @@ if _njit is not None:
             best_to = moves_buf[local_best, 1]
             best_flags = moves_buf[local_best, 2]
             completed = _np.int64(depth)
-            if local_value >= 1.0:
+            if local_value >= 1.0 or depth >= remaining_bound:
                 break
             if local_best != 0:
                 for col in range(3):
@@ -2776,7 +3033,17 @@ if _njit is not None:
                 int(self.W_h.shape[0]), dtype=_np.float64
             )
             self.last_completed_depth = 0
+            self.last_exact_move = False
+            self._exact_tt: tuple[object, ...] | None = None
+            self.exact_ready = False
+            self._exact_ready_event = threading.Event()
             self._warmup()
+            self._exact_warm_thread = threading.Thread(
+                target=self._warmup_exact,
+                name="pawnrace-exact-init",
+                daemon=True,
+            )
+            self._exact_warm_thread.start()
 
         def _run_kernel(
             self,
@@ -2821,6 +3088,148 @@ if _njit is not None:
             control[0] = 1.0
             self._run_kernel(1 << 8, 1 << 47, 0, 1, control)
 
+        def _warmup_exact(self) -> None:
+            """Compile the uncached recursive exact solver off the hot path."""
+            try:
+                zeros_u = _np.zeros(1, dtype=_np.uint64)
+                zeros_f = _np.zeros(1, dtype=_np.int8)
+                neg_m = _np.full(1, -1, dtype=_np.int32)
+                counter = _np.zeros(1, dtype=_np.int64)
+                warm_control = _np.zeros(1, dtype=_np.float64)
+                _NB_EXACT_WIN(
+                    _NB_U64(1 << 8),
+                    _NB_U64(1 << 47),
+                    _NB_U64(0),
+                    zeros_u,
+                    zeros_u,
+                    zeros_u,
+                    zeros_u,
+                    zeros_f,
+                    neg_m,
+                    counter,
+                    True,
+                    warm_control,
+                )
+                _NB_LOOKUP_MOVE(
+                    _NB_U64(1 << 8),
+                    _NB_U64(1 << 47),
+                    _NB_U64(0),
+                    zeros_u,
+                    zeros_u,
+                    zeros_u,
+                    zeros_u,
+                    zeros_f,
+                    neg_m,
+                )
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+            else:
+                self.exact_ready = True
+            finally:
+                self._exact_ready_event.set()
+
+        def _ensure_exact_tt(self) -> tuple[object, ...]:
+            if self._exact_tt is None:
+                size = 1 << 20
+                self._exact_tt = (
+                    _np.zeros(size, dtype=_np.uint64),
+                    _np.zeros(size, dtype=_np.uint64),
+                    _np.zeros(size, dtype=_np.uint64),
+                    _np.zeros(size, dtype=_np.uint64),
+                    _np.zeros(size, dtype=_np.int8),
+                    _np.full(size, -1, dtype=_np.int32),
+                )
+            return self._exact_tt
+
+        def choose_exact_winning_move(
+            self,
+            us: int,
+            them: int,
+            ep: int,
+            node_budget: int,
+            *,
+            control: object | None = None,
+        ) -> tuple[int, int, int] | None:
+            """Return a proven winning move or ``None`` if not solved/winning.
+
+            ``node_budget`` must be a non-negative integer.  Waits for the
+            background exact-kernel warmup to finish before solving.
+
+            Raises:
+                ValueError: If ``node_budget`` is invalid.
+            """
+            if (
+                isinstance(node_budget, bool)
+                or not isinstance(node_budget, int)
+                or node_budget < 0
+            ):
+                raise ValueError(
+                    "node_budget must be a non-negative integer"
+                )
+            if control is None:
+                control_arr = _np.zeros(1, dtype=_np.float64)
+            else:
+                control_arr = control
+            if control_arr[0] != 0.0:
+                return None
+            self._exact_ready_event.wait()
+            if not self.exact_ready or control_arr[0] != 0.0:
+                return None
+            tt_hash, tt_us, tt_them, tt_ep, tt_flag, tt_move = (
+                self._ensure_exact_tt()
+            )
+            counter = _np.zeros(1, dtype=_np.int64)
+            counter[0] = min(int(node_budget), (1 << 63) - 1)
+            result = int(
+                _NB_EXACT_WIN(
+                    _NB_U64(us),
+                    _NB_U64(them),
+                    _NB_U64(ep),
+                    tt_hash,
+                    tt_us,
+                    tt_them,
+                    tt_ep,
+                    tt_flag,
+                    tt_move,
+                    counter,
+                    True,
+                    control_arr,
+                )
+            )
+            if result != 1:
+                return None
+            moves = pr.generate_moves(us, them, ep)
+            if not moves:
+                return None
+            for move in moves:
+                if move[1] & pr.RANK_8:
+                    return move
+            code = int(
+                _NB_LOOKUP_MOVE(
+                    _NB_U64(us),
+                    _NB_U64(them),
+                    _NB_U64(ep),
+                    tt_hash,
+                    tt_us,
+                    tt_them,
+                    tt_ep,
+                    tt_flag,
+                    tt_move,
+                )
+            )
+            if code >= 0:
+                move = (
+                    1 << (code & 63),
+                    1 << ((code >> 6) & 63),
+                    (code >> 12) & 7,
+                )
+                if move in moves:
+                    return move
+            move = _unstoppable_winning_move(us, them, ep)
+            if move is not None and move in moves:
+                return move
+            return None
+
         def choose_move(
             self,
             us: int,
@@ -2830,13 +3239,16 @@ if _njit is not None:
             max_depth: int | None,
             time_limit: float | None,
             stop_event: threading.Event | None,
+            exact_win_budget: int = 0,
         ) -> tuple[int, int, int]:
             """Return the best legal move from the persistent Numba tables.
 
             ``max_depth`` is ``None`` (unbounded iterative deepening) or a
             positive integer; ``time_limit`` is ``None`` or a positive finite
-            number of seconds; ``stop_event`` optionally cancels cooperatively.
-            Sets ``last_completed_depth`` to the deepest completed iteration.
+            number of seconds; ``stop_event`` optionally cancels cooperatively;
+            ``exact_win_budget`` is a non-negative integer node budget for the
+            optional win-only exact-proof gate (0 disables it).  Sets
+            ``last_completed_depth`` and ``last_exact_move``.
 
             Raises:
                 ValueError: If an argument is invalid or no legal move exists.
@@ -2864,10 +3276,19 @@ if _njit is not None:
                     raise ValueError(
                         "time_limit must be None or a positive finite number"
                     )
+            if (
+                isinstance(exact_win_budget, bool)
+                or not isinstance(exact_win_budget, int)
+                or exact_win_budget < 0
+            ):
+                raise ValueError(
+                    "exact_win_budget must be a non-negative integer"
+                )
             if max_depth is None and time_limit is None and stop_event is None:
                 raise ValueError(
                     "unbounded search requires time_limit or stop_event"
                 )
+            self.last_exact_move = False
             if max_depth is None:
                 depth_limit = _NB_UNBOUNDED_DEPTH
             else:
@@ -2913,6 +3334,21 @@ if _njit is not None:
                     )
                     watcher.start()
             try:
+                if (
+                    exact_win_budget > 0
+                    and self.exact_ready
+                    and control[0] == 0.0
+                ):
+                    exact_move = self.choose_exact_winning_move(
+                        us,
+                        them,
+                        ep,
+                        exact_win_budget,
+                        control=control,
+                    )
+                    if exact_move is not None:
+                        self.last_exact_move = True
+                        return exact_move
                 move, _completed = self._run_kernel(
                     us, them, ep, depth_limit, control
                 )
@@ -2972,6 +3408,7 @@ class _GameChooser:
         ponder: bool,
         ponder_max_depth: int | None,
         use_numba: bool,
+        exact_gate: bool,
     ) -> None:
         self.model = model
         self.rng = rng
@@ -2981,6 +3418,8 @@ class _GameChooser:
         self.time_limit = time_limit
         self.ponder = ponder
         self.ponder_max_depth = ponder_max_depth
+        self.exact_gate = exact_gate
+        self._own_calls = 0
         self.tt: _TTTable = {}
         self.hints: _TTHints = {}
         self.memo: _LeafMemo = {}
@@ -3123,6 +3562,14 @@ class _GameChooser:
         if time_limit is not None:
             remaining = time_limit - (time.monotonic() - start)
             time_limit = max(remaining, 1e-3)
+        exact_win_budget = 0
+        if (
+            self.exact_gate
+            and self.numba_backend is not None
+            and getattr(self.numba_backend, "exact_ready", False)
+            and 2 * self._own_calls >= EXACT_GATE_MIN_PLY
+        ):
+            exact_win_budget = EXACT_GATE_NODE_BUDGET
         with self._table_lock:
             move = choose_move(
                 self.model,
@@ -3141,7 +3588,9 @@ class _GameChooser:
                 memo=self.memo,
                 time_limit=time_limit,
                 numba_backend=self.numba_backend,
+                exact_win_budget=exact_win_budget,
             )
+        self._own_calls += 1
         if self.ponder and not (move[1] & pr.RANK_8):
             child = pr.make_child(us, them, ep, move)
             if pr.has_legal_move(*child):
@@ -3160,6 +3609,7 @@ def make_chooser(
     ponder: bool = True,
     ponder_max_depth: int | None = DEFAULT_PONDER_MAX_DEPTH,
     use_numba: bool = True,
+    exact_gate: bool = True,
 ) -> pr.MoveChooser:
     """Return a per-game ``pawnrace.play_game`` callback backed by ``model``.
 
@@ -3179,6 +3629,8 @@ def make_chooser(
     default (``None``) pondering keeps deepening until cancelled or stopped.
     With ``ponder=False`` no background thread starts.  ``use_numba`` enables
     the optional Numba backend when available and the model is not patched.
+    ``exact_gate`` enables the bounded win-only exact-proof gate from about
+    ply 8 once the Numba exact kernel is compiled.
     Use the returned chooser as a context manager or call ``close()`` to stop
     pondering when the game ends.  Invalid values raise ``ValueError``
     immediately.
@@ -3197,6 +3649,8 @@ def make_chooser(
         raise ValueError("ponder must be a boolean")
     if not isinstance(use_numba, bool):
         raise ValueError("use_numba must be a boolean")
+    if not isinstance(exact_gate, bool):
+        raise ValueError("exact_gate must be a boolean")
     return _GameChooser(
         model,
         rng=rng,
@@ -3207,6 +3661,7 @@ def make_chooser(
         ponder=ponder,
         ponder_max_depth=ponder_max_depth,
         use_numba=use_numba,
+        exact_gate=exact_gate,
     )
 
 

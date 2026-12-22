@@ -96,6 +96,27 @@ extraction 9.93→10.04 ms/100k (+1.1%), pure-Python feature extraction
 865.6→1060.5 ms/100k (+22.5%), pure-Python full leaf 2657→2914 ms/100k
 (+9.7%); Numba full leaf 20.7 ms/100k.
 
+### Final continuation (`c5_features_v4`, 3,000 generations)
+
+Continued from `c4_features_v4` for 3,000 generations with the same recipe
+(8 threads, seed 108, checkpoints every 500): wall 258.0 s, 120,000 games,
+3,175,716 fresh examples, final loss 0.3451, last-50 0.3432, 500-gen buckets
+`0.3803 → 0.3769 → 0.3706 → 0.3644 → 0.3597 → 0.3504`. Balanced 128-game
+d6 matches vs previous `c4_features_v4`: g500 61–67 (47.7%), g1000 56–72
+(43.8%), g1500 68–60 (53.1%), g2000 67–61 (52.3%), g2500 70–58 (54.7%),
+g3000 70–58 (54.7%, CI [46.1, 63.0]). Generation 3000 was promoted to
+`ai_model.json` (54,357 bytes).
+
+### Search upgrades from solved-depth research
+
+Also implemented the actionable findings from
+`research-findings/solved_depth8/FINDINGS.md`: sound `remaining_play_bound`
+iterative-deepening cap in pure-Python and Numba search, and a Numba-only
+win-only exact W/L proof gate (20k-node budget, persistent per-game exact TT,
+enabled from estimated ply 8 via `make_chooser(exact_gate=True)`). Ruled-out
+items (self-play truncation, replay filtering, learned solvedness head,
+distance solver, losing-position exact moves) were intentionally not applied.
+
 ### Additional continuation (`c2_replay_long`)
 
 A further 1,500 generations with the same c_replay_long recipe (seed 105,
