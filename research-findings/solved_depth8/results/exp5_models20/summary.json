@@ -1,0 +1,51 @@
+{
+  "shipped": {
+    "bce_exact_solved": 0.2258639164322044,
+    "mse_exact_solved": 0.07329437556518258,
+    "sign_err_solved": 0.11075181891673404,
+    "bce_vs_td_all": 0.35615158730774593,
+    "bce_exact_early812": 0.47312638389940426,
+    "mse_exact_early812": 0.15590695045419942,
+    "sign_err_early812": 0.2425249169435216
+  },
+  "td_all": {
+    "bce_exact_solved": 0.22875169305663587,
+    "mse_exact_solved": 0.07451071165767388,
+    "sign_err_solved": 0.11075181891673404,
+    "bce_vs_td_all": 0.35787115006399556,
+    "bce_exact_early812": 0.4797124274376605,
+    "mse_exact_early812": 0.1585579099132351,
+    "sign_err_early812": 0.24086378737541528,
+    "model_path": "research-findings/solved_depth8/results/exp5_models20/td_all.json"
+  },
+  "exact_all": {
+    "bce_exact_solved": 0.22446644188964338,
+    "mse_exact_solved": 0.07312605335852831,
+    "sign_err_solved": 0.10468876313662086,
+    "bce_vs_td_all": 0.35871324971590407,
+    "bce_exact_early812": 0.4686098481869605,
+    "mse_exact_early812": 0.15443236860502818,
+    "sign_err_early812": 0.2292358803986711,
+    "model_path": "research-findings/solved_depth8/results/exp5_models20/exact_all.json"
+  },
+  "exact_tail12": {
+    "bce_exact_solved": 0.226859888691341,
+    "mse_exact_solved": 0.07394129135603,
+    "sign_err_solved": 0.1099434114793856,
+    "bce_vs_td_all": 0.3578176819864255,
+    "bce_exact_early812": 0.47571255597849305,
+    "mse_exact_early812": 0.15709207044790308,
+    "sign_err_early812": 0.23754152823920266,
+    "model_path": "research-findings/solved_depth8/results/exp5_models20/exact_tail12.json"
+  },
+  "pre_only_td": {
+    "bce_exact_solved": 0.23297426841665234,
+    "mse_exact_solved": 0.07618309218407861,
+    "sign_err_solved": 0.11236863379143087,
+    "bce_vs_td_all": 0.359900127325567,
+    "bce_exact_early812": 0.4907928368502607,
+    "mse_exact_early812": 0.16350632146017824,
+    "sign_err_early812": 0.23089700996677742,
+    "model_path": "research-findings/solved_depth8/results/exp5_models20/pre_only_td.json"
+  }
+}

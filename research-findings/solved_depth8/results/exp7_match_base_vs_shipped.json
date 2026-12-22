@@ -1,0 +1,40 @@
+{
+  "args": {
+    "games": 128,
+    "depth": 6,
+    "a_mode": "baseline",
+    "b_mode": "baseline",
+    "model_a": "research-findings/solved_depth8/results/exp7_baseline/model.json",
+    "model_b": "research-findings/solved_depth8/snapshot/ai_model.json",
+    "ex_budget": 20000,
+    "min_ply": 8,
+    "use_losing": false,
+    "workers": 2,
+    "out": "research-findings/solved_depth8/results/exp7_match_base_vs_shipped"
+  },
+  "total_wall_seconds": 69.66328533401247,
+  "totals": {
+    "a_wins": 74,
+    "b_wins": 54,
+    "draws": 0,
+    "a_moves": 1634,
+    "b_moves": 1624,
+    "a_exact_attempts": 0,
+    "a_exact_solved": 0,
+    "a_exact_win_moves": 0,
+    "a_exact_loss_moves": 0,
+    "b_exact_attempts": 0,
+    "b_exact_solved": 0,
+    "b_exact_win_moves": 0,
+    "b_exact_loss_moves": 0,
+    "games": 128
+  },
+  "a_win_pct": 57.8125,
+  "ci95": [
+    49.15168871907951,
+    66.01803009501255
+  ],
+  "mean_moves": 25.453125,
+  "a_solved_frac": 0.0,
+  "b_solved_frac": 0.0
+}

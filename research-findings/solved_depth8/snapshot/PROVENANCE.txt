@@ -1,0 +1,15 @@
+4296b092758ad12f6dcef3f57eb6f368cccb0b37
+ M README.md
+ M ai.py
+ M game.html
+ M run.py
+ M test_ai.py
+ M test_run.py
+ M train.py
+?? research-findings/features_v4/
+?? research-findings/solved_depth8/
+55195564b3deb2a8d243ef510142e4d7d77370dc  ai.py
+7ed1835d468efba8a772333e272ca1c810aec443  train.py
+dca23391fa7c36c2977550d60e3a305377c01af0  pawnrace.py
+eae07b8db5cc63a5ab5afef21c613ab651101bed  ai_model.json
+eb0154b1a472f4a0497ddc819dc713f100c57f81  research-findings/scale_2k/train_1layer.py

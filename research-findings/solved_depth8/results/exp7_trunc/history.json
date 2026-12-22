@@ -1,0 +1,3002 @@
+[
+ {
+  "gen": 1,
+  "loss": 0.5879609378525484,
+  "fresh": 541,
+  "sim_s": 25.31171291699866,
+  "fit_s": 0.0030660420015919954,
+  "solved_games": 40,
+  "mean_solved_ply": 12.525,
+  "mean_exact_nodes": 1467.025
+ },
+ {
+  "gen": 2,
+  "loss": 0.5922238327429961,
+  "fresh": 562,
+  "sim_s": 0.2610900000145193,
+  "fit_s": 0.005467666982440278,
+  "solved_games": 40,
+  "mean_solved_ply": 13.05,
+  "mean_exact_nodes": 1674.9
+ },
+ {
+  "gen": 3,
+  "loss": 0.600419160923488,
+  "fresh": 553,
+  "sim_s": 0.2820636249962263,
+  "fit_s": 0.00641041700146161,
+  "solved_games": 40,
+  "mean_solved_ply": 12.825,
+  "mean_exact_nodes": 1592.525
+ },
+ {
+  "gen": 4,
+  "loss": 0.6017146313515565,
+  "fresh": 557,
+  "sim_s": 0.42811762500787154,
+  "fit_s": 0.008089334005489945,
+  "solved_games": 40,
+  "mean_solved_ply": 12.925,
+  "mean_exact_nodes": 1630.3
+ },
+ {
+  "gen": 5,
+  "loss": 0.5974983120028372,
+  "fresh": 588,
+  "sim_s": 0.3646576669998467,
+  "fit_s": 0.005622041993774474,
+  "solved_games": 40,
+  "mean_solved_ply": 13.7,
+  "mean_exact_nodes": 2009.1
+ },
+ {
+  "gen": 6,
+  "loss": 0.5963047145724218,
+  "fresh": 565,
+  "sim_s": 0.4342846660001669,
+  "fit_s": 0.005711625010007992,
+  "solved_games": 39,
+  "mean_solved_ply": 13.256410256410257,
+  "mean_exact_nodes": 1802.820512820513
+ },
+ {
+  "gen": 7,
+  "loss": 0.5967816993978245,
+  "fresh": 565,
+  "sim_s": 0.4757517079997342,
+  "fit_s": 0.005565957981161773,
+  "solved_games": 40,
+  "mean_solved_ply": 13.125,
+  "mean_exact_nodes": 1698.8
+ },
+ {
+  "gen": 8,
+  "loss": 0.5959467584397733,
+  "fresh": 545,
+  "sim_s": 0.5265836670005228,
+  "fit_s": 0.009754666010849178,
+  "solved_games": 40,
+  "mean_solved_ply": 12.625,
+  "mean_exact_nodes": 1517.125
+ },
+ {
+  "gen": 9,
+  "loss": 0.5975478613627357,
+  "fresh": 584,
+  "sim_s": 0.5522688330092933,
+  "fit_s": 0.015577084006508812,
+  "solved_games": 40,
+  "mean_solved_ply": 13.6,
+  "mean_exact_nodes": 1950.75
+ },
+ {
+  "gen": 10,
+  "loss": 0.5882844554347968,
+  "fresh": 576,
+  "sim_s": 0.503811875008978,
+  "fit_s": 0.007047082995995879,
+  "solved_games": 40,
+  "mean_solved_ply": 13.4,
+  "mean_exact_nodes": 1881.15
+ },
+ {
+  "gen": 11,
+  "loss": 0.5900375349917308,
+  "fresh": 588,
+  "sim_s": 0.4134295420080889,
+  "fit_s": 0.005882417026441544,
+  "solved_games": 40,
+  "mean_solved_ply": 13.7,
+  "mean_exact_nodes": 1990.15
+ },
+ {
+  "gen": 12,
+  "loss": 0.5938048318051995,
+  "fresh": 586,
+  "sim_s": 0.44867862499086186,
+  "fit_s": 0.005580541008384898,
+  "solved_games": 40,
+  "mean_solved_ply": 13.65,
+  "mean_exact_nodes": 1991.825
+ },
+ {
+  "gen": 13,
+  "loss": 0.5903027552966754,
+  "fresh": 560,
+  "sim_s": 0.5280711250088643,
+  "fit_s": 0.0058571659901645035,
+  "solved_games": 40,
+  "mean_solved_ply": 13.0,
+  "mean_exact_nodes": 1665.225
+ },
+ {
+  "gen": 14,
+  "loss": 0.6081875769611179,
+  "fresh": 582,
+  "sim_s": 0.4755562919890508,
+  "fit_s": 0.008400499995332211,
+  "solved_games": 40,
+  "mean_solved_ply": 13.55,
+  "mean_exact_nodes": 1942.9
+ },
+ {
+  "gen": 15,
+  "loss": 0.6085777380999718,
+  "fresh": 592,
+  "sim_s": 0.38702670799102634,
+  "fit_s": 0.009424874995602295,
+  "solved_games": 40,
+  "mean_solved_ply": 13.8,
+  "mean_exact_nodes": 2057.675
+ },
+ {
+  "gen": 16,
+  "loss": 0.5978894743222443,
+  "fresh": 617,
+  "sim_s": 0.4247422920016106,
+  "fit_s": 0.0066339169861748815,
+  "solved_games": 40,
+  "mean_solved_ply": 14.425,
+  "mean_exact_nodes": 2385.225
+ },
+ {
+  "gen": 17,
+  "loss": 0.589945054630419,
+  "fresh": 566,
+  "sim_s": 0.4268324160075281,
+  "fit_s": 0.00593583399313502,
+  "solved_games": 40,
+  "mean_solved_ply": 13.15,
+  "mean_exact_nodes": 1729.825
+ },
+ {
+  "gen": 18,
+  "loss": 0.6124696750159456,
+  "fresh": 581,
+  "sim_s": 0.44454566697822884,
+  "fit_s": 0.00871908399858512,
+  "solved_games": 40,
+  "mean_solved_ply": 13.525,
+  "mean_exact_nodes": 1930.0
+ },
+ {
+  "gen": 19,
+  "loss": 0.6063855316591988,
+  "fresh": 580,
+  "sim_s": 0.5506580000219401,
+  "fit_s": 0.009566666005412117,
+  "solved_games": 40,
+  "mean_solved_ply": 13.5,
+  "mean_exact_nodes": 1884.85
+ },
+ {
+  "gen": 20,
+  "loss": 0.6017146758200573,
+  "fresh": 579,
+  "sim_s": 0.46948575001442805,
+  "fit_s": 0.005923874996369705,
+  "solved_games": 40,
+  "mean_solved_ply": 13.475,
+  "mean_exact_nodes": 1899.825
+ },
+ {
+  "gen": 21,
+  "loss": 0.5964750319772179,
+  "fresh": 579,
+  "sim_s": 0.48011550001683645,
+  "fit_s": 0.006017790990881622,
+  "solved_games": 40,
+  "mean_solved_ply": 13.475,
+  "mean_exact_nodes": 1868.9
+ },
+ {
+  "gen": 22,
+  "loss": 0.6046608227587149,
+  "fresh": 580,
+  "sim_s": 0.36722104100044817,
+  "fit_s": 0.006501417024992406,
+  "solved_games": 40,
+  "mean_solved_ply": 13.5,
+  "mean_exact_nodes": 1922.175
+ },
+ {
+  "gen": 23,
+  "loss": 0.5978616090289718,
+  "fresh": 598,
+  "sim_s": 0.3444931660196744,
+  "fit_s": 0.0070256250037346035,
+  "solved_games": 40,
+  "mean_solved_ply": 13.95,
+  "mean_exact_nodes": 2158.375
+ },
+ {
+  "gen": 24,
+  "loss": 0.6029845820776084,
+  "fresh": 584,
+  "sim_s": 0.358304749999661,
+  "fit_s": 0.005676542001310736,
+  "solved_games": 40,
+  "mean_solved_ply": 13.6,
+  "mean_exact_nodes": 1962.5
+ },
+ {
+  "gen": 25,
+  "loss": 0.5949251559074105,
+  "fresh": 564,
+  "sim_s": 0.3125557500170544,
+  "fit_s": 0.005807459005154669,
+  "solved_games": 40,
+  "mean_solved_ply": 13.1,
+  "mean_exact_nodes": 1708.525
+ },
+ {
+  "gen": 26,
+  "loss": 0.6001614823956223,
+  "fresh": 598,
+  "sim_s": 0.3232469580252655,
+  "fit_s": 0.010940208012470976,
+  "solved_games": 40,
+  "mean_solved_ply": 13.95,
+  "mean_exact_nodes": 2171.2
+ },
+ {
+  "gen": 27,
+  "loss": 0.6041877356564612,
+  "fresh": 560,
+  "sim_s": 0.3512707499903627,
+  "fit_s": 0.005787458998383954,
+  "solved_games": 40,
+  "mean_solved_ply": 13.0,
+  "mean_exact_nodes": 1664.425
+ },
+ {
+  "gen": 28,
+  "loss": 0.5992173411322821,
+  "fresh": 591,
+  "sim_s": 0.31160633300896734,
+  "fit_s": 0.007836332981241867,
+  "solved_games": 40,
+  "mean_solved_ply": 13.775,
+  "mean_exact_nodes": 2004.875
+ },
+ {
+  "gen": 29,
+  "loss": 0.5885781196659022,
+  "fresh": 582,
+  "sim_s": 0.3518379999732133,
+  "fit_s": 0.007878459000494331,
+  "solved_games": 40,
+  "mean_solved_ply": 13.55,
+  "mean_exact_nodes": 1961.6
+ },
+ {
+  "gen": 30,
+  "loss": 0.6026260257129338,
+  "fresh": 560,
+  "sim_s": 0.34123941700090654,
+  "fit_s": 0.005680292000761256,
+  "solved_games": 40,
+  "mean_solved_ply": 13.0,
+  "mean_exact_nodes": 1665.95
+ },
+ {
+  "gen": 31,
+  "loss": 0.5886839677158849,
+  "fresh": 590,
+  "sim_s": 0.3304778329911642,
+  "fit_s": 0.005677832989022136,
+  "solved_games": 40,
+  "mean_solved_ply": 13.75,
+  "mean_exact_nodes": 2029.4
+ },
+ {
+  "gen": 32,
+  "loss": 0.601831145754948,
+  "fresh": 582,
+  "sim_s": 0.4064755830040667,
+  "fit_s": 0.009926750004524365,
+  "solved_games": 40,
+  "mean_solved_ply": 13.55,
+  "mean_exact_nodes": 1918.025
+ },
+ {
+  "gen": 33,
+  "loss": 0.5912444444218188,
+  "fresh": 584,
+  "sim_s": 0.43412250000983477,
+  "fit_s": 0.005709250021027401,
+  "solved_games": 40,
+  "mean_solved_ply": 13.6,
+  "mean_exact_nodes": 1919.025
+ },
+ {
+  "gen": 34,
+  "loss": 0.5990498637503266,
+  "fresh": 575,
+  "sim_s": 0.39179437499842606,
+  "fit_s": 0.0058962919865734875,
+  "solved_games": 40,
+  "mean_solved_ply": 13.375,
+  "mean_exact_nodes": 1877.275
+ },
+ {
+  "gen": 35,
+  "loss": 0.5988156384214434,
+  "fresh": 572,
+  "sim_s": 0.29577791699557565,
+  "fit_s": 0.00572741698124446,
+  "solved_games": 40,
+  "mean_solved_ply": 13.3,
+  "mean_exact_nodes": 1775.1
+ },
+ {
+  "gen": 36,
+  "loss": 0.5904419492499247,
+  "fresh": 579,
+  "sim_s": 0.3670318750082515,
+  "fit_s": 0.0057356670149602,
+  "solved_games": 40,
+  "mean_solved_ply": 13.475,
+  "mean_exact_nodes": 1845.225
+ },
+ {
+  "gen": 37,
+  "loss": 0.5931084351168379,
+  "fresh": 568,
+  "sim_s": 0.3512904590170365,
+  "fit_s": 0.009964750002836809,
+  "solved_games": 40,
+  "mean_solved_ply": 13.2,
+  "mean_exact_nodes": 1751.0
+ },
+ {
+  "gen": 38,
+  "loss": 0.5936451445803528,
+  "fresh": 595,
+  "sim_s": 0.28725049999775365,
+  "fit_s": 0.0055227499979082495,
+  "solved_games": 40,
+  "mean_solved_ply": 13.875,
+  "mean_exact_nodes": 2069.675
+ },
+ {
+  "gen": 39,
+  "loss": 0.5924149859183304,
+  "fresh": 585,
+  "sim_s": 0.32665533301769756,
+  "fit_s": 0.008690000016940758,
+  "solved_games": 40,
+  "mean_solved_ply": 13.625,
+  "mean_exact_nodes": 1958.775
+ },
+ {
+  "gen": 40,
+  "loss": 0.5920836900599754,
+  "fresh": 586,
+  "sim_s": 0.30418045897386037,
+  "fit_s": 0.00568666699109599,
+  "solved_games": 40,
+  "mean_solved_ply": 13.65,
+  "mean_exact_nodes": 2011.825
+ },
+ {
+  "gen": 41,
+  "loss": 0.5896274931957647,
+  "fresh": 556,
+  "sim_s": 0.28717958298511803,
+  "fit_s": 0.005780582985607907,
+  "solved_games": 40,
+  "mean_solved_ply": 12.9,
+  "mean_exact_nodes": 1610.775
+ },
+ {
+  "gen": 42,
+  "loss": 0.5927203323636434,
+  "fresh": 588,
+  "sim_s": 0.4418167080148123,
+  "fit_s": 0.0055924589978531,
+  "solved_games": 40,
+  "mean_solved_ply": 13.7,
+  "mean_exact_nodes": 1998.625
+ },
+ {
+  "gen": 43,
+  "loss": 0.5881857029376705,
+  "fresh": 565,
+  "sim_s": 0.28526087501086295,
+  "fit_s": 0.0055625829845666885,
+  "solved_games": 40,
+  "mean_solved_ply": 13.125,
+  "mean_exact_nodes": 1716.775
+ },
+ {
+  "gen": 44,
+  "loss": 0.6060099237777878,
+  "fresh": 561,
+  "sim_s": 0.23298341600457206,
+  "fit_s": 0.009749374992679805,
+  "solved_games": 40,
+  "mean_solved_ply": 13.025,
+  "mean_exact_nodes": 1634.875
+ },
+ {
+  "gen": 45,
+  "loss": 0.5901672890365368,
+  "fresh": 580,
+  "sim_s": 0.2756461659737397,
+  "fit_s": 0.005560707999393344,
+  "solved_games": 40,
+  "mean_solved_ply": 13.5,
+  "mean_exact_nodes": 1912.775
+ },
+ {
+  "gen": 46,
+  "loss": 0.5882201966399,
+  "fresh": 559,
+  "sim_s": 0.3004802079813089,
+  "fit_s": 0.007707041979301721,
+  "solved_games": 40,
+  "mean_solved_ply": 12.975,
+  "mean_exact_nodes": 1643.35
+ },
+ {
+  "gen": 47,
+  "loss": 0.5945627910559507,
+  "fresh": 581,
+  "sim_s": 0.3458085830206983,
+  "fit_s": 0.01023479099967517,
+  "solved_games": 40,
+  "mean_solved_ply": 13.525,
+  "mean_exact_nodes": 1937.325
+ },
+ {
+  "gen": 48,
+  "loss": 0.5949027815277572,
+  "fresh": 580,
+  "sim_s": 0.248987583006965,
+  "fit_s": 0.00582258400390856,
+  "solved_games": 40,
+  "mean_solved_ply": 13.5,
+  "mean_exact_nodes": 1912.5
+ },
+ {
+  "gen": 49,
+  "loss": 0.5918967509297568,
+  "fresh": 589,
+  "sim_s": 0.40846612499444745,
+  "fit_s": 0.00581320800120011,
+  "solved_games": 40,
+  "mean_solved_ply": 13.725,
+  "mean_exact_nodes": 2012.75
+ },
+ {
+  "gen": 50,
+  "loss": 0.594524519186207,
+  "fresh": 581,
+  "sim_s": 0.28755454198108055,
+  "fit_s": 0.005682457995135337,
+  "solved_games": 40,
+  "mean_solved_ply": 13.525,
+  "mean_exact_nodes": 1963.9
+ },
+ {
+  "gen": 51,
+  "loss": 0.5789793328124362,
+  "fresh": 570,
+  "sim_s": 0.2996088750078343,
+  "fit_s": 0.010943999979645014,
+  "solved_games": 40,
+  "mean_solved_ply": 13.25,
+  "mean_exact_nodes": 1812.875
+ },
+ {
+  "gen": 52,
+  "loss": 0.5942709490723265,
+  "fresh": 614,
+  "sim_s": 0.3327857499825768,
+  "fit_s": 0.005611999979009852,
+  "solved_games": 40,
+  "mean_solved_ply": 14.35,
+  "mean_exact_nodes": 2318.25
+ },
+ {
+  "gen": 53,
+  "loss": 0.5886442593050683,
+  "fresh": 589,
+  "sim_s": 0.27945679097319953,
+  "fit_s": 0.010018917004344985,
+  "solved_games": 40,
+  "mean_solved_ply": 13.725,
+  "mean_exact_nodes": 2021.775
+ },
+ {
+  "gen": 54,
+  "loss": 0.5977489617301577,
+  "fresh": 561,
+  "sim_s": 0.32422604100429453,
+  "fit_s": 0.005696042004274204,
+  "solved_games": 40,
+  "mean_solved_ply": 13.025,
+  "mean_exact_nodes": 1634.325
+ },
+ {
+  "gen": 55,
+  "loss": 0.5845084688260611,
+  "fresh": 599,
+  "sim_s": 0.3202081249910407,
+  "fit_s": 0.00933829098357819,
+  "solved_games": 40,
+  "mean_solved_ply": 13.975,
+  "mean_exact_nodes": 2119.4
+ },
+ {
+  "gen": 56,
+  "loss": 0.5842062034138754,
+  "fresh": 574,
+  "sim_s": 0.25199441699078307,
+  "fit_s": 0.006550999998580664,
+  "solved_games": 40,
+  "mean_solved_ply": 13.35,
+  "mean_exact_nodes": 1782.925
+ },
+ {
+  "gen": 57,
+  "loss": 0.5881110017674863,
+  "fresh": 573,
+  "sim_s": 0.31561066600261256,
+  "fit_s": 0.005717874999390915,
+  "solved_games": 40,
+  "mean_solved_ply": 13.325,
+  "mean_exact_nodes": 1831.075
+ },
+ {
+  "gen": 58,
+  "loss": 0.5968109023198188,
+  "fresh": 564,
+  "sim_s": 0.31202879099873826,
+  "fit_s": 0.005818250006996095,
+  "solved_games": 40,
+  "mean_solved_ply": 13.1,
+  "mean_exact_nodes": 1698.825
+ },
+ {
+  "gen": 59,
+  "loss": 0.5782546801824919,
+  "fresh": 575,
+  "sim_s": 0.2921615829982329,
+  "fit_s": 0.005385500000556931,
+  "solved_games": 40,
+  "mean_solved_ply": 13.375,
+  "mean_exact_nodes": 1849.775
+ },
+ {
+  "gen": 60,
+  "loss": 0.5959465173885768,
+  "fresh": 579,
+  "sim_s": 0.32923175001633354,
+  "fit_s": 0.00558258400997147,
+  "solved_games": 40,
+  "mean_solved_ply": 13.475,
+  "mean_exact_nodes": 1890.15
+ },
+ {
+  "gen": 61,
+  "loss": 0.5815186755120363,
+  "fresh": 563,
+  "sim_s": 0.285291165986564,
+  "fit_s": 0.005693375016562641,
+  "solved_games": 40,
+  "mean_solved_ply": 13.075,
+  "mean_exact_nodes": 1677.65
+ },
+ {
+  "gen": 62,
+  "loss": 0.584581380445597,
+  "fresh": 566,
+  "sim_s": 0.35157420800533146,
+  "fit_s": 0.01117312500718981,
+  "solved_games": 40,
+  "mean_solved_ply": 13.15,
+  "mean_exact_nodes": 1725.65
+ },
+ {
+  "gen": 63,
+  "loss": 0.5777089577341742,
+  "fresh": 566,
+  "sim_s": 0.3687932909815572,
+  "fit_s": 0.008339624997461215,
+  "solved_games": 40,
+  "mean_solved_ply": 13.15,
+  "mean_exact_nodes": 1723.425
+ },
+ {
+  "gen": 64,
+  "loss": 0.5821546247399345,
+  "fresh": 571,
+  "sim_s": 0.22437579202232882,
+  "fit_s": 0.0073701659857761115,
+  "solved_games": 40,
+  "mean_solved_ply": 13.275,
+  "mean_exact_nodes": 1821.825
+ },
+ {
+  "gen": 65,
+  "loss": 0.5771811603648639,
+  "fresh": 571,
+  "sim_s": 0.3013545830035582,
+  "fit_s": 0.005468334013130516,
+  "solved_games": 40,
+  "mean_solved_ply": 13.275,
+  "mean_exact_nodes": 1809.35
+ },
+ {
+  "gen": 66,
+  "loss": 0.571929838042735,
+  "fresh": 569,
+  "sim_s": 0.2597562500159256,
+  "fit_s": 0.005523583007743582,
+  "solved_games": 40,
+  "mean_solved_ply": 13.225,
+  "mean_exact_nodes": 1782.925
+ },
+ {
+  "gen": 67,
+  "loss": 0.6040119625201239,
+  "fresh": 580,
+  "sim_s": 0.3944110830198042,
+  "fit_s": 0.005404916009865701,
+  "solved_games": 40,
+  "mean_solved_ply": 13.5,
+  "mean_exact_nodes": 1921.225
+ },
+ {
+  "gen": 68,
+  "loss": 0.5873815052109957,
+  "fresh": 598,
+  "sim_s": 0.2903283750056289,
+  "fit_s": 0.005768625007476658,
+  "solved_games": 40,
+  "mean_solved_ply": 13.95,
+  "mean_exact_nodes": 2126.275
+ },
+ {
+  "gen": 69,
+  "loss": 0.5739580632266339,
+  "fresh": 592,
+  "sim_s": 0.31292575001134537,
+  "fit_s": 0.007048958010273054,
+  "solved_games": 40,
+  "mean_solved_ply": 13.8,
+  "mean_exact_nodes": 2089.425
+ },
+ {
+  "gen": 70,
+  "loss": 0.5868988754014959,
+  "fresh": 580,
+  "sim_s": 0.2351529170118738,
+  "fit_s": 0.010476292023668066,
+  "solved_games": 40,
+  "mean_solved_ply": 13.5,
+  "mean_exact_nodes": 1880.45
+ },
+ {
+  "gen": 71,
+  "loss": 0.5765214539235535,
+  "fresh": 576,
+  "sim_s": 0.30125141702592373,
+  "fit_s": 0.00934750001761131,
+  "solved_games": 40,
+  "mean_solved_ply": 13.4,
+  "mean_exact_nodes": 1896.55
+ },
+ {
+  "gen": 72,
+  "loss": 0.5850828562910381,
+  "fresh": 585,
+  "sim_s": 0.25005429200246,
+  "fit_s": 0.005581958015682176,
+  "solved_games": 40,
+  "mean_solved_ply": 13.625,
+  "mean_exact_nodes": 1955.05
+ },
+ {
+  "gen": 73,
+  "loss": 0.5893376312071354,
+  "fresh": 565,
+  "sim_s": 0.3012807079940103,
+  "fit_s": 0.009715833002701402,
+  "solved_games": 40,
+  "mean_solved_ply": 13.125,
+  "mean_exact_nodes": 1726.65
+ },
+ {
+  "gen": 74,
+  "loss": 0.5992659905313102,
+  "fresh": 563,
+  "sim_s": 0.27985554200131446,
+  "fit_s": 0.0055629579874221236,
+  "solved_games": 40,
+  "mean_solved_ply": 13.075,
+  "mean_exact_nodes": 1707.725
+ },
+ {
+  "gen": 75,
+  "loss": 0.5894876193681846,
+  "fresh": 588,
+  "sim_s": 0.2927510000008624,
+  "fit_s": 0.005569625005591661,
+  "solved_games": 40,
+  "mean_solved_ply": 13.7,
+  "mean_exact_nodes": 1998.575
+ },
+ {
+  "gen": 76,
+  "loss": 0.5825620330606035,
+  "fresh": 588,
+  "sim_s": 0.2879048330069054,
+  "fit_s": 0.005385250027757138,
+  "solved_games": 40,
+  "mean_solved_ply": 13.7,
+  "mean_exact_nodes": 2030.95
+ },
+ {
+  "gen": 77,
+  "loss": 0.5752742576657007,
+  "fresh": 563,
+  "sim_s": 0.27633816699380986,
+  "fit_s": 0.005389833997469395,
+  "solved_games": 40,
+  "mean_solved_ply": 13.075,
+  "mean_exact_nodes": 1682.1
+ },
+ {
+  "gen": 78,
+  "loss": 0.5829617038896069,
+  "fresh": 591,
+  "sim_s": 0.2970682500163093,
+  "fit_s": 0.010017666994826868,
+  "solved_games": 40,
+  "mean_solved_ply": 13.775,
+  "mean_exact_nodes": 2057.825
+ },
+ {
+  "gen": 79,
+  "loss": 0.5886398808786438,
+  "fresh": 563,
+  "sim_s": 0.3027088340022601,
+  "fit_s": 0.013040457997703925,
+  "solved_games": 40,
+  "mean_solved_ply": 13.075,
+  "mean_exact_nodes": 1650.825
+ },
+ {
+  "gen": 80,
+  "loss": 0.5786149882146331,
+  "fresh": 560,
+  "sim_s": 0.2935007089981809,
+  "fit_s": 0.0056736669794190675,
+  "solved_games": 40,
+  "mean_solved_ply": 13.0,
+  "mean_exact_nodes": 1681.925
+ },
+ {
+  "gen": 81,
+  "loss": 0.5812642961546799,
+  "fresh": 567,
+  "sim_s": 0.2846454579848796,
+  "fit_s": 0.015211834019282833,
+  "solved_games": 40,
+  "mean_solved_ply": 13.175,
+  "mean_exact_nodes": 1768.5
+ },
+ {
+  "gen": 82,
+  "loss": 0.5833470181011524,
+  "fresh": 582,
+  "sim_s": 0.26980462501524016,
+  "fit_s": 0.005591041990555823,
+  "solved_games": 40,
+  "mean_solved_ply": 13.55,
+  "mean_exact_nodes": 1911.275
+ },
+ {
+  "gen": 83,
+  "loss": 0.5887542764031498,
+  "fresh": 587,
+  "sim_s": 0.290461291995598,
+  "fit_s": 0.005670457991072908,
+  "solved_games": 40,
+  "mean_solved_ply": 13.675,
+  "mean_exact_nodes": 2010.625
+ },
+ {
+  "gen": 84,
+  "loss": 0.5959145674948733,
+  "fresh": 569,
+  "sim_s": 0.3341964590072166,
+  "fit_s": 0.005656208988511935,
+  "solved_games": 40,
+  "mean_solved_ply": 13.225,
+  "mean_exact_nodes": 1763.325
+ },
+ {
+  "gen": 85,
+  "loss": 0.5872920586426571,
+  "fresh": 571,
+  "sim_s": 0.36497862500254996,
+  "fit_s": 0.005587624997133389,
+  "solved_games": 40,
+  "mean_solved_ply": 13.275,
+  "mean_exact_nodes": 1734.85
+ },
+ {
+  "gen": 86,
+  "loss": 0.5792961441452547,
+  "fresh": 583,
+  "sim_s": 0.29445616697194055,
+  "fit_s": 0.005455750011606142,
+  "solved_games": 40,
+  "mean_solved_ply": 13.575,
+  "mean_exact_nodes": 1969.25
+ },
+ {
+  "gen": 87,
+  "loss": 0.5963462803290975,
+  "fresh": 581,
+  "sim_s": 0.27964912497554906,
+  "fit_s": 0.008883207978215069,
+  "solved_games": 40,
+  "mean_solved_ply": 13.525,
+  "mean_exact_nodes": 1915.95
+ },
+ {
+  "gen": 88,
+  "loss": 0.5932903688864876,
+  "fresh": 607,
+  "sim_s": 0.2935692500032019,
+  "fit_s": 0.005674790998455137,
+  "solved_games": 40,
+  "mean_solved_ply": 14.175,
+  "mean_exact_nodes": 2255.2
+ },
+ {
+  "gen": 89,
+  "loss": 0.5788214781104216,
+  "fresh": 567,
+  "sim_s": 0.30911495798500255,
+  "fit_s": 0.005389166995882988,
+  "solved_games": 40,
+  "mean_solved_ply": 13.175,
+  "mean_exact_nodes": 1739.1
+ },
+ {
+  "gen": 90,
+  "loss": 0.5862657108333051,
+  "fresh": 571,
+  "sim_s": 0.27736020801239647,
+  "fit_s": 0.005637374997604638,
+  "solved_games": 40,
+  "mean_solved_ply": 13.275,
+  "mean_exact_nodes": 1814.85
+ },
+ {
+  "gen": 91,
+  "loss": 0.5766654055916504,
+  "fresh": 580,
+  "sim_s": 0.29198645902215503,
+  "fit_s": 0.005741458007832989,
+  "solved_games": 40,
+  "mean_solved_ply": 13.5,
+  "mean_exact_nodes": 1939.6
+ },
+ {
+  "gen": 92,
+  "loss": 0.5790934650975552,
+  "fresh": 552,
+  "sim_s": 0.2978980419866275,
+  "fit_s": 0.0059224160213489085,
+  "solved_games": 40,
+  "mean_solved_ply": 12.8,
+  "mean_exact_nodes": 1573.925
+ },
+ {
+  "gen": 93,
+  "loss": 0.5925415479655122,
+  "fresh": 564,
+  "sim_s": 0.37502537498949096,
+  "fit_s": 0.005603999976301566,
+  "solved_games": 40,
+  "mean_solved_ply": 13.1,
+  "mean_exact_nodes": 1714.275
+ },
+ {
+  "gen": 94,
+  "loss": 0.5886800956437872,
+  "fresh": 589,
+  "sim_s": 0.29028504199231975,
+  "fit_s": 0.0054981659923214465,
+  "solved_games": 40,
+  "mean_solved_ply": 13.725,
+  "mean_exact_nodes": 2027.175
+ },
+ {
+  "gen": 95,
+  "loss": 0.5894215946146074,
+  "fresh": 560,
+  "sim_s": 0.37354762500035577,
+  "fit_s": 0.00941683299606666,
+  "solved_games": 40,
+  "mean_solved_ply": 13.0,
+  "mean_exact_nodes": 1655.7
+ },
+ {
+  "gen": 96,
+  "loss": 0.5873206627005166,
+  "fresh": 546,
+  "sim_s": 0.2719835830212105,
+  "fit_s": 0.005884749989490956,
+  "solved_games": 40,
+  "mean_solved_ply": 12.65,
+  "mean_exact_nodes": 1516.775
+ },
+ {
+  "gen": 97,
+  "loss": 0.5840279789815978,
+  "fresh": 589,
+  "sim_s": 0.40234145801514387,
+  "fit_s": 0.005614833004074171,
+  "solved_games": 40,
+  "mean_solved_ply": 13.725,
+  "mean_exact_nodes": 2039.575
+ },
+ {
+  "gen": 98,
+  "loss": 0.5844665348124525,
+  "fresh": 581,
+  "sim_s": 0.4254447919956874,
+  "fit_s": 0.00574366599903442,
+  "solved_games": 40,
+  "mean_solved_ply": 13.525,
+  "mean_exact_nodes": 1926.375
+ },
+ {
+  "gen": 99,
+  "loss": 0.5837528862070503,
+  "fresh": 598,
+  "sim_s": 0.2930879170016851,
+  "fit_s": 0.009453917009523138,
+  "solved_games": 40,
+  "mean_solved_ply": 13.95,
+  "mean_exact_nodes": 2096.325
+ },
+ {
+  "gen": 100,
+  "loss": 0.5694729564440513,
+  "fresh": 552,
+  "sim_s": 0.2949194159882609,
+  "fit_s": 0.005729249998694286,
+  "solved_games": 40,
+  "mean_solved_ply": 12.8,
+  "mean_exact_nodes": 1567.625
+ },
+ {
+  "gen": 101,
+  "loss": 0.5866827366381757,
+  "fresh": 574,
+  "sim_s": 0.29263712497777306,
+  "fit_s": 0.005552375019760802,
+  "solved_games": 40,
+  "mean_solved_ply": 13.35,
+  "mean_exact_nodes": 1858.875
+ },
+ {
+  "gen": 102,
+  "loss": 0.5911057304382497,
+  "fresh": 582,
+  "sim_s": 0.2852379169780761,
+  "fit_s": 0.00539729098090902,
+  "solved_games": 40,
+  "mean_solved_ply": 13.55,
+  "mean_exact_nodes": 1955.475
+ },
+ {
+  "gen": 103,
+  "loss": 0.581871920315804,
+  "fresh": 569,
+  "sim_s": 0.29943625000305474,
+  "fit_s": 0.00958450001780875,
+  "solved_games": 40,
+  "mean_solved_ply": 13.225,
+  "mean_exact_nodes": 1790.9
+ },
+ {
+  "gen": 104,
+  "loss": 0.5773959993962793,
+  "fresh": 561,
+  "sim_s": 0.29621862500789575,
+  "fit_s": 0.009597041003871709,
+  "solved_games": 40,
+  "mean_solved_ply": 13.025,
+  "mean_exact_nodes": 1674.4
+ },
+ {
+  "gen": 105,
+  "loss": 0.577943809877953,
+  "fresh": 560,
+  "sim_s": 0.26973324999562465,
+  "fit_s": 0.005517417012015358,
+  "solved_games": 40,
+  "mean_solved_ply": 13.0,
+  "mean_exact_nodes": 1658.2
+ },
+ {
+  "gen": 106,
+  "loss": 0.583813076514291,
+  "fresh": 556,
+  "sim_s": 0.3111885000253096,
+  "fit_s": 0.01096920800046064,
+  "solved_games": 40,
+  "mean_solved_ply": 12.9,
+  "mean_exact_nodes": 1557.625
+ },
+ {
+  "gen": 107,
+  "loss": 0.5929393593735757,
+  "fresh": 557,
+  "sim_s": 0.31595345798996277,
+  "fit_s": 0.009825500019360334,
+  "solved_games": 40,
+  "mean_solved_ply": 12.925,
+  "mean_exact_nodes": 1592.925
+ },
+ {
+  "gen": 108,
+  "loss": 0.5931541476742218,
+  "fresh": 558,
+  "sim_s": 0.2982067920092959,
+  "fit_s": 0.010058208019472659,
+  "solved_games": 40,
+  "mean_solved_ply": 12.95,
+  "mean_exact_nodes": 1626.55
+ },
+ {
+  "gen": 109,
+  "loss": 0.5812599440346942,
+  "fresh": 566,
+  "sim_s": 0.35587241701432504,
+  "fit_s": 0.005705666990252212,
+  "solved_games": 40,
+  "mean_solved_ply": 13.15,
+  "mean_exact_nodes": 1752.45
+ },
+ {
+  "gen": 110,
+  "loss": 0.5853826377807649,
+  "fresh": 588,
+  "sim_s": 0.295038750016829,
+  "fit_s": 0.009439875022508204,
+  "solved_games": 40,
+  "mean_solved_ply": 13.7,
+  "mean_exact_nodes": 2053.525
+ },
+ {
+  "gen": 111,
+  "loss": 0.5898701766649458,
+  "fresh": 572,
+  "sim_s": 0.3106203750066925,
+  "fit_s": 0.005641416006255895,
+  "solved_games": 40,
+  "mean_solved_ply": 13.3,
+  "mean_exact_nodes": 1823.0
+ },
+ {
+  "gen": 112,
+  "loss": 0.5924230243226676,
+  "fresh": 582,
+  "sim_s": 0.2730432499956805,
+  "fit_s": 0.009408209007233381,
+  "solved_games": 40,
+  "mean_solved_ply": 13.55,
+  "mean_exact_nodes": 1917.525
+ },
+ {
+  "gen": 113,
+  "loss": 0.589246007759066,
+  "fresh": 593,
+  "sim_s": 0.3359816250158474,
+  "fit_s": 0.009961500007193536,
+  "solved_games": 40,
+  "mean_solved_ply": 13.825,
+  "mean_exact_nodes": 2020.7
+ },
+ {
+  "gen": 114,
+  "loss": 0.5702173772756234,
+  "fresh": 569,
+  "sim_s": 0.3404048339871224,
+  "fit_s": 0.005619457981083542,
+  "solved_games": 40,
+  "mean_solved_ply": 13.225,
+  "mean_exact_nodes": 1786.875
+ },
+ {
+  "gen": 115,
+  "loss": 0.5754491239457667,
+  "fresh": 558,
+  "sim_s": 0.322048541973345,
+  "fit_s": 0.005538208992220461,
+  "solved_games": 40,
+  "mean_solved_ply": 12.95,
+  "mean_exact_nodes": 1641.8
+ },
+ {
+  "gen": 116,
+  "loss": 0.5882626842474635,
+  "fresh": 561,
+  "sim_s": 0.294475416012574,
+  "fit_s": 0.005584541009739041,
+  "solved_games": 40,
+  "mean_solved_ply": 13.025,
+  "mean_exact_nodes": 1683.225
+ },
+ {
+  "gen": 117,
+  "loss": 0.5826539780924416,
+  "fresh": 546,
+  "sim_s": 0.270268207998015,
+  "fit_s": 0.005690582998795435,
+  "solved_games": 40,
+  "mean_solved_ply": 12.65,
+  "mean_exact_nodes": 1478.2
+ },
+ {
+  "gen": 118,
+  "loss": 0.586139473662067,
+  "fresh": 548,
+  "sim_s": 0.3585101669887081,
+  "fit_s": 0.007077499991282821,
+  "solved_games": 40,
+  "mean_solved_ply": 12.7,
+  "mean_exact_nodes": 1474.575
+ },
+ {
+  "gen": 119,
+  "loss": 0.6007846883908259,
+  "fresh": 591,
+  "sim_s": 0.36025250001694076,
+  "fit_s": 0.011584958992898464,
+  "solved_games": 40,
+  "mean_solved_ply": 13.775,
+  "mean_exact_nodes": 2081.1
+ },
+ {
+  "gen": 120,
+  "loss": 0.5848034268008506,
+  "fresh": 570,
+  "sim_s": 0.3152601670008153,
+  "fit_s": 0.005740499997045845,
+  "solved_games": 40,
+  "mean_solved_ply": 13.25,
+  "mean_exact_nodes": 1804.65
+ },
+ {
+  "gen": 121,
+  "loss": 0.5829391127943575,
+  "fresh": 553,
+  "sim_s": 0.36721716698957607,
+  "fit_s": 0.0095845420146361,
+  "solved_games": 40,
+  "mean_solved_ply": 12.825,
+  "mean_exact_nodes": 1573.25
+ },
+ {
+  "gen": 122,
+  "loss": 0.57963899166908,
+  "fresh": 562,
+  "sim_s": 0.3912827910098713,
+  "fit_s": 0.006980042002396658,
+  "solved_games": 40,
+  "mean_solved_ply": 13.05,
+  "mean_exact_nodes": 1695.975
+ },
+ {
+  "gen": 123,
+  "loss": 0.5890747205549862,
+  "fresh": 554,
+  "sim_s": 0.2685194590012543,
+  "fit_s": 0.006087582994950935,
+  "solved_games": 40,
+  "mean_solved_ply": 12.85,
+  "mean_exact_nodes": 1582.825
+ },
+ {
+  "gen": 124,
+  "loss": 0.5815705425571406,
+  "fresh": 570,
+  "sim_s": 0.31158008298370987,
+  "fit_s": 0.005567041982430965,
+  "solved_games": 40,
+  "mean_solved_ply": 13.25,
+  "mean_exact_nodes": 1769.725
+ },
+ {
+  "gen": 125,
+  "loss": 0.5729697432468042,
+  "fresh": 562,
+  "sim_s": 0.2832215829985216,
+  "fit_s": 0.005537000019103289,
+  "solved_games": 40,
+  "mean_solved_ply": 13.05,
+  "mean_exact_nodes": 1662.175
+ },
+ {
+  "gen": 126,
+  "loss": 0.5682082628824657,
+  "fresh": 547,
+  "sim_s": 0.2696131250122562,
+  "fit_s": 0.01026604199432768,
+  "solved_games": 40,
+  "mean_solved_ply": 12.675,
+  "mean_exact_nodes": 1513.9
+ },
+ {
+  "gen": 127,
+  "loss": 0.5837924479076798,
+  "fresh": 579,
+  "sim_s": 0.3217212080198806,
+  "fit_s": 0.005604666017461568,
+  "solved_games": 40,
+  "mean_solved_ply": 13.475,
+  "mean_exact_nodes": 1915.475
+ },
+ {
+  "gen": 128,
+  "loss": 0.5870179238817194,
+  "fresh": 550,
+  "sim_s": 0.2312569999776315,
+  "fit_s": 0.005608666979242116,
+  "solved_games": 40,
+  "mean_solved_ply": 12.75,
+  "mean_exact_nodes": 1541.15
+ },
+ {
+  "gen": 129,
+  "loss": 0.5805025306927379,
+  "fresh": 534,
+  "sim_s": 0.2633964999986347,
+  "fit_s": 0.005516167002497241,
+  "solved_games": 40,
+  "mean_solved_ply": 12.35,
+  "mean_exact_nodes": 1327.7
+ },
+ {
+  "gen": 130,
+  "loss": 0.5918605360216699,
+  "fresh": 542,
+  "sim_s": 0.2141464579908643,
+  "fit_s": 0.005356207984732464,
+  "solved_games": 40,
+  "mean_solved_ply": 12.55,
+  "mean_exact_nodes": 1467.025
+ },
+ {
+  "gen": 131,
+  "loss": 0.5867368061326639,
+  "fresh": 585,
+  "sim_s": 0.2870773329923395,
+  "fit_s": 0.009934500005329028,
+  "solved_games": 40,
+  "mean_solved_ply": 13.625,
+  "mean_exact_nodes": 1986.875
+ },
+ {
+  "gen": 132,
+  "loss": 0.5808356715235927,
+  "fresh": 561,
+  "sim_s": 0.27389633300481364,
+  "fit_s": 0.009857791010290384,
+  "solved_games": 40,
+  "mean_solved_ply": 13.025,
+  "mean_exact_nodes": 1650.225
+ },
+ {
+  "gen": 133,
+  "loss": 0.586789964854497,
+  "fresh": 538,
+  "sim_s": 0.3418137499829754,
+  "fit_s": 0.0094260000041686,
+  "solved_games": 40,
+  "mean_solved_ply": 12.45,
+  "mean_exact_nodes": 1396.775
+ },
+ {
+  "gen": 134,
+  "loss": 0.5830444650476997,
+  "fresh": 582,
+  "sim_s": 0.35965470800874755,
+  "fit_s": 0.009548000001814216,
+  "solved_games": 40,
+  "mean_solved_ply": 13.55,
+  "mean_exact_nodes": 1881.375
+ },
+ {
+  "gen": 135,
+  "loss": 0.5795096687795682,
+  "fresh": 572,
+  "sim_s": 0.22636691702064127,
+  "fit_s": 0.005753458011895418,
+  "solved_games": 40,
+  "mean_solved_ply": 13.3,
+  "mean_exact_nodes": 1779.8
+ },
+ {
+  "gen": 136,
+  "loss": 0.5830080728162517,
+  "fresh": 569,
+  "sim_s": 0.30205583400675096,
+  "fit_s": 0.009885041014058515,
+  "solved_games": 40,
+  "mean_solved_ply": 13.225,
+  "mean_exact_nodes": 1771.65
+ },
+ {
+  "gen": 137,
+  "loss": 0.5792761160447545,
+  "fresh": 573,
+  "sim_s": 0.2533177080040332,
+  "fit_s": 0.00551429099868983,
+  "solved_games": 40,
+  "mean_solved_ply": 13.325,
+  "mean_exact_nodes": 1819.175
+ },
+ {
+  "gen": 138,
+  "loss": 0.5820650762930987,
+  "fresh": 559,
+  "sim_s": 0.2779634580074344,
+  "fit_s": 0.0055078750010579824,
+  "solved_games": 40,
+  "mean_solved_ply": 12.975,
+  "mean_exact_nodes": 1675.65
+ },
+ {
+  "gen": 139,
+  "loss": 0.5938542670877965,
+  "fresh": 542,
+  "sim_s": 0.30954783302149735,
+  "fit_s": 0.010005124990129843,
+  "solved_games": 40,
+  "mean_solved_ply": 12.55,
+  "mean_exact_nodes": 1420.9
+ },
+ {
+  "gen": 140,
+  "loss": 0.5868263388219056,
+  "fresh": 543,
+  "sim_s": 0.3024495000136085,
+  "fit_s": 0.007858875003876165,
+  "solved_games": 40,
+  "mean_solved_ply": 12.575,
+  "mean_exact_nodes": 1443.825
+ },
+ {
+  "gen": 141,
+  "loss": 0.5958025527895546,
+  "fresh": 568,
+  "sim_s": 0.2629837080021389,
+  "fit_s": 0.00677620799979195,
+  "solved_games": 40,
+  "mean_solved_ply": 13.2,
+  "mean_exact_nodes": 1813.075
+ },
+ {
+  "gen": 142,
+  "loss": 0.5844902320357837,
+  "fresh": 531,
+  "sim_s": 0.26669124999898486,
+  "fit_s": 0.009619207994546741,
+  "solved_games": 40,
+  "mean_solved_ply": 12.275,
+  "mean_exact_nodes": 1314.425
+ },
+ {
+  "gen": 143,
+  "loss": 0.586292591060237,
+  "fresh": 570,
+  "sim_s": 0.27122420800151303,
+  "fit_s": 0.009658416995080188,
+  "solved_games": 40,
+  "mean_solved_ply": 13.25,
+  "mean_exact_nodes": 1798.975
+ },
+ {
+  "gen": 144,
+  "loss": 0.5857562599269912,
+  "fresh": 561,
+  "sim_s": 0.27386441599810496,
+  "fit_s": 0.005655124987242743,
+  "solved_games": 40,
+  "mean_solved_ply": 13.025,
+  "mean_exact_nodes": 1689.625
+ },
+ {
+  "gen": 145,
+  "loss": 0.5871525909748129,
+  "fresh": 559,
+  "sim_s": 0.29101920800167136,
+  "fit_s": 0.005350959021598101,
+  "solved_games": 40,
+  "mean_solved_ply": 12.975,
+  "mean_exact_nodes": 1610.125
+ },
+ {
+  "gen": 146,
+  "loss": 0.5897522286890473,
+  "fresh": 547,
+  "sim_s": 0.33796729100868106,
+  "fit_s": 0.005578082986176014,
+  "solved_games": 40,
+  "mean_solved_ply": 12.675,
+  "mean_exact_nodes": 1492.75
+ },
+ {
+  "gen": 147,
+  "loss": 0.591596177831666,
+  "fresh": 561,
+  "sim_s": 0.23334933299338445,
+  "fit_s": 0.009527708985842764,
+  "solved_games": 40,
+  "mean_solved_ply": 13.025,
+  "mean_exact_nodes": 1671.1
+ },
+ {
+  "gen": 148,
+  "loss": 0.5853576821058476,
+  "fresh": 591,
+  "sim_s": 0.2982727919879835,
+  "fit_s": 0.011036167008569464,
+  "solved_games": 40,
+  "mean_solved_ply": 13.775,
+  "mean_exact_nodes": 2026.375
+ },
+ {
+  "gen": 149,
+  "loss": 0.593119533541307,
+  "fresh": 574,
+  "sim_s": 0.23805641700164415,
+  "fit_s": 0.006679167010588571,
+  "solved_games": 40,
+  "mean_solved_ply": 13.35,
+  "mean_exact_nodes": 1877.575
+ },
+ {
+  "gen": 150,
+  "loss": 0.5905438371463092,
+  "fresh": 572,
+  "sim_s": 0.28970545800984837,
+  "fit_s": 0.00565916602499783,
+  "solved_games": 40,
+  "mean_solved_ply": 13.3,
+  "mean_exact_nodes": 1795.325
+ },
+ {
+  "gen": 151,
+  "loss": 0.5938728011251557,
+  "fresh": 571,
+  "sim_s": 0.3198209159891121,
+  "fit_s": 0.005794083990622312,
+  "solved_games": 40,
+  "mean_solved_ply": 13.275,
+  "mean_exact_nodes": 1760.725
+ },
+ {
+  "gen": 152,
+  "loss": 0.5882496644025615,
+  "fresh": 563,
+  "sim_s": 0.33352945899241604,
+  "fit_s": 0.005571417015744373,
+  "solved_games": 40,
+  "mean_solved_ply": 13.075,
+  "mean_exact_nodes": 1689.625
+ },
+ {
+  "gen": 153,
+  "loss": 0.5833776560840919,
+  "fresh": 577,
+  "sim_s": 0.2714085830084514,
+  "fit_s": 0.010024416988017038,
+  "solved_games": 40,
+  "mean_solved_ply": 13.425,
+  "mean_exact_nodes": 1890.0
+ },
+ {
+  "gen": 154,
+  "loss": 0.579826587233676,
+  "fresh": 591,
+  "sim_s": 0.3182089169858955,
+  "fit_s": 0.005705374991521239,
+  "solved_games": 40,
+  "mean_solved_ply": 13.775,
+  "mean_exact_nodes": 2045.175
+ },
+ {
+  "gen": 155,
+  "loss": 0.5873805688820957,
+  "fresh": 561,
+  "sim_s": 0.2700553340255283,
+  "fit_s": 0.005639083014102653,
+  "solved_games": 40,
+  "mean_solved_ply": 13.025,
+  "mean_exact_nodes": 1699.875
+ },
+ {
+  "gen": 156,
+  "loss": 0.5861129022968877,
+  "fresh": 585,
+  "sim_s": 0.2365454169921577,
+  "fit_s": 0.009335750015452504,
+  "solved_games": 40,
+  "mean_solved_ply": 13.625,
+  "mean_exact_nodes": 1996.25
+ },
+ {
+  "gen": 157,
+  "loss": 0.5898098475349808,
+  "fresh": 580,
+  "sim_s": 0.3953502499789465,
+  "fit_s": 0.00552945799427107,
+  "solved_games": 40,
+  "mean_solved_ply": 13.5,
+  "mean_exact_nodes": 1921.8
+ },
+ {
+  "gen": 158,
+  "loss": 0.5876221247447707,
+  "fresh": 563,
+  "sim_s": 0.24742475000675768,
+  "fit_s": 0.00575804099207744,
+  "solved_games": 40,
+  "mean_solved_ply": 13.075,
+  "mean_exact_nodes": 1699.375
+ },
+ {
+  "gen": 159,
+  "loss": 0.5879197856495456,
+  "fresh": 563,
+  "sim_s": 0.2959802910045255,
+  "fit_s": 0.009442166017834097,
+  "solved_games": 40,
+  "mean_solved_ply": 13.075,
+  "mean_exact_nodes": 1665.525
+ },
+ {
+  "gen": 160,
+  "loss": 0.5895852647745191,
+  "fresh": 578,
+  "sim_s": 0.32845941599225625,
+  "fit_s": 0.0056537920027039945,
+  "solved_games": 40,
+  "mean_solved_ply": 13.45,
+  "mean_exact_nodes": 1875.05
+ },
+ {
+  "gen": 161,
+  "loss": 0.5921680952964264,
+  "fresh": 540,
+  "sim_s": 0.27492541598621756,
+  "fit_s": 0.005762665998190641,
+  "solved_games": 40,
+  "mean_solved_ply": 12.5,
+  "mean_exact_nodes": 1430.45
+ },
+ {
+  "gen": 162,
+  "loss": 0.5957379609314781,
+  "fresh": 559,
+  "sim_s": 0.2747635419946164,
+  "fit_s": 0.005595708003966138,
+  "solved_games": 40,
+  "mean_solved_ply": 12.975,
+  "mean_exact_nodes": 1583.275
+ },
+ {
+  "gen": 163,
+  "loss": 0.5828775223885921,
+  "fresh": 547,
+  "sim_s": 0.33731116700801067,
+  "fit_s": 0.00559208300546743,
+  "solved_games": 40,
+  "mean_solved_ply": 12.675,
+  "mean_exact_nodes": 1476.675
+ },
+ {
+  "gen": 164,
+  "loss": 0.5806412690694108,
+  "fresh": 569,
+  "sim_s": 0.3345662909850944,
+  "fit_s": 0.005693041021004319,
+  "solved_games": 40,
+  "mean_solved_ply": 13.225,
+  "mean_exact_nodes": 1757.95
+ },
+ {
+  "gen": 165,
+  "loss": 0.5764435799484157,
+  "fresh": 566,
+  "sim_s": 0.21802141598891467,
+  "fit_s": 0.005598582996753976,
+  "solved_games": 40,
+  "mean_solved_ply": 13.15,
+  "mean_exact_nodes": 1746.675
+ },
+ {
+  "gen": 166,
+  "loss": 0.5901536579418983,
+  "fresh": 565,
+  "sim_s": 0.28535462499712594,
+  "fit_s": 0.010283874988090247,
+  "solved_games": 40,
+  "mean_solved_ply": 13.125,
+  "mean_exact_nodes": 1707.925
+ },
+ {
+  "gen": 167,
+  "loss": 0.5838670079023023,
+  "fresh": 566,
+  "sim_s": 0.3044247920042835,
+  "fit_s": 0.005547458014916629,
+  "solved_games": 40,
+  "mean_solved_ply": 13.15,
+  "mean_exact_nodes": 1741.125
+ },
+ {
+  "gen": 168,
+  "loss": 0.5908973221349079,
+  "fresh": 559,
+  "sim_s": 0.21315349999349564,
+  "fit_s": 0.005459667008835822,
+  "solved_games": 40,
+  "mean_solved_ply": 12.975,
+  "mean_exact_nodes": 1605.9
+ },
+ {
+  "gen": 169,
+  "loss": 0.5928037501022775,
+  "fresh": 557,
+  "sim_s": 0.3466376249853056,
+  "fit_s": 0.008061416010605171,
+  "solved_games": 40,
+  "mean_solved_ply": 12.925,
+  "mean_exact_nodes": 1584.575
+ },
+ {
+  "gen": 170,
+  "loss": 0.5838358317366611,
+  "fresh": 545,
+  "sim_s": 0.29458625000552274,
+  "fit_s": 0.005749417003244162,
+  "solved_games": 40,
+  "mean_solved_ply": 12.625,
+  "mean_exact_nodes": 1445.0
+ },
+ {
+  "gen": 171,
+  "loss": 0.5890625798668973,
+  "fresh": 558,
+  "sim_s": 0.2695133750094101,
+  "fit_s": 0.009671583015006036,
+  "solved_games": 40,
+  "mean_solved_ply": 12.95,
+  "mean_exact_nodes": 1676.525
+ },
+ {
+  "gen": 172,
+  "loss": 0.5872596799147356,
+  "fresh": 581,
+  "sim_s": 0.3116023330076132,
+  "fit_s": 0.005923791992245242,
+  "solved_games": 40,
+  "mean_solved_ply": 13.525,
+  "mean_exact_nodes": 1912.35
+ },
+ {
+  "gen": 173,
+  "loss": 0.583679762010613,
+  "fresh": 567,
+  "sim_s": 0.3349400839942973,
+  "fit_s": 0.00857237502350472,
+  "solved_games": 40,
+  "mean_solved_ply": 13.175,
+  "mean_exact_nodes": 1730.0
+ },
+ {
+  "gen": 174,
+  "loss": 0.591993725116391,
+  "fresh": 568,
+  "sim_s": 0.3250144170015119,
+  "fit_s": 0.005745416972786188,
+  "solved_games": 40,
+  "mean_solved_ply": 13.2,
+  "mean_exact_nodes": 1754.825
+ },
+ {
+  "gen": 175,
+  "loss": 0.5816382286688289,
+  "fresh": 560,
+  "sim_s": 0.2906145419983659,
+  "fit_s": 0.008672500000102445,
+  "solved_games": 40,
+  "mean_solved_ply": 13.0,
+  "mean_exact_nodes": 1680.75
+ },
+ {
+  "gen": 176,
+  "loss": 0.6012728074807431,
+  "fresh": 566,
+  "sim_s": 0.31773870799224824,
+  "fit_s": 0.006539875001180917,
+  "solved_games": 40,
+  "mean_solved_ply": 13.15,
+  "mean_exact_nodes": 1746.125
+ },
+ {
+  "gen": 177,
+  "loss": 0.5859261857323758,
+  "fresh": 565,
+  "sim_s": 0.3411015830060933,
+  "fit_s": 0.006098291982198134,
+  "solved_games": 40,
+  "mean_solved_ply": 13.125,
+  "mean_exact_nodes": 1773.475
+ },
+ {
+  "gen": 178,
+  "loss": 0.5923790172696773,
+  "fresh": 532,
+  "sim_s": 0.36466700001619756,
+  "fit_s": 0.005683708994183689,
+  "solved_games": 40,
+  "mean_solved_ply": 12.3,
+  "mean_exact_nodes": 1330.225
+ },
+ {
+  "gen": 179,
+  "loss": 0.5949764123990281,
+  "fresh": 542,
+  "sim_s": 0.2548160839942284,
+  "fit_s": 0.005643250013235956,
+  "solved_games": 40,
+  "mean_solved_ply": 12.55,
+  "mean_exact_nodes": 1437.675
+ },
+ {
+  "gen": 180,
+  "loss": 0.5940480066581463,
+  "fresh": 558,
+  "sim_s": 0.32356937500298955,
+  "fit_s": 0.0057069999747909606,
+  "solved_games": 40,
+  "mean_solved_ply": 12.95,
+  "mean_exact_nodes": 1644.45
+ },
+ {
+  "gen": 181,
+  "loss": 0.5966512925032949,
+  "fresh": 540,
+  "sim_s": 0.2853609999874607,
+  "fit_s": 0.009687500016298145,
+  "solved_games": 40,
+  "mean_solved_ply": 12.5,
+  "mean_exact_nodes": 1428.4
+ },
+ {
+  "gen": 182,
+  "loss": 0.5900252967291602,
+  "fresh": 572,
+  "sim_s": 0.2676492079917807,
+  "fit_s": 0.010254916996927932,
+  "solved_games": 40,
+  "mean_solved_ply": 13.3,
+  "mean_exact_nodes": 1784.625
+ },
+ {
+  "gen": 183,
+  "loss": 0.5890608084506331,
+  "fresh": 546,
+  "sim_s": 0.32876487501198426,
+  "fit_s": 0.006924875022377819,
+  "solved_games": 40,
+  "mean_solved_ply": 12.65,
+  "mean_exact_nodes": 1497.675
+ },
+ {
+  "gen": 184,
+  "loss": 0.5921091001669757,
+  "fresh": 577,
+  "sim_s": 0.2736149170086719,
+  "fit_s": 0.005724540998926386,
+  "solved_games": 40,
+  "mean_solved_ply": 13.425,
+  "mean_exact_nodes": 1894.675
+ },
+ {
+  "gen": 185,
+  "loss": 0.5833951546585722,
+  "fresh": 568,
+  "sim_s": 0.2614976250042673,
+  "fit_s": 0.009048416977748275,
+  "solved_games": 40,
+  "mean_solved_ply": 13.2,
+  "mean_exact_nodes": 1761.825
+ },
+ {
+  "gen": 186,
+  "loss": 0.5919467743391542,
+  "fresh": 575,
+  "sim_s": 0.27843900001607835,
+  "fit_s": 0.0058760000101756305,
+  "solved_games": 40,
+  "mean_solved_ply": 13.375,
+  "mean_exact_nodes": 1863.65
+ },
+ {
+  "gen": 187,
+  "loss": 0.5969065036577283,
+  "fresh": 565,
+  "sim_s": 0.34553816699190065,
+  "fit_s": 0.009092667023651302,
+  "solved_games": 40,
+  "mean_solved_ply": 13.125,
+  "mean_exact_nodes": 1713.275
+ },
+ {
+  "gen": 188,
+  "loss": 0.5918437458753839,
+  "fresh": 564,
+  "sim_s": 0.35495708300732076,
+  "fit_s": 0.0064045000181067735,
+  "solved_games": 40,
+  "mean_solved_ply": 13.1,
+  "mean_exact_nodes": 1737.775
+ },
+ {
+  "gen": 189,
+  "loss": 0.590178740755152,
+  "fresh": 574,
+  "sim_s": 0.34881691698683426,
+  "fit_s": 0.005917208007303998,
+  "solved_games": 40,
+  "mean_solved_ply": 13.35,
+  "mean_exact_nodes": 1840.75
+ },
+ {
+  "gen": 190,
+  "loss": 0.5896461569554938,
+  "fresh": 564,
+  "sim_s": 0.2937133340165019,
+  "fit_s": 0.005748875002609566,
+  "solved_games": 40,
+  "mean_solved_ply": 13.1,
+  "mean_exact_nodes": 1706.425
+ },
+ {
+  "gen": 191,
+  "loss": 0.5862125110180536,
+  "fresh": 564,
+  "sim_s": 0.3290437920077238,
+  "fit_s": 0.013405249977950007,
+  "solved_games": 40,
+  "mean_solved_ply": 13.1,
+  "mean_exact_nodes": 1705.125
+ },
+ {
+  "gen": 192,
+  "loss": 0.5877932791572361,
+  "fresh": 554,
+  "sim_s": 0.3179970829805825,
+  "fit_s": 0.009323166974354535,
+  "solved_games": 40,
+  "mean_solved_ply": 12.85,
+  "mean_exact_nodes": 1601.075
+ },
+ {
+  "gen": 193,
+  "loss": 0.592670114214101,
+  "fresh": 571,
+  "sim_s": 0.2863649589999113,
+  "fit_s": 0.010736917000031099,
+  "solved_games": 40,
+  "mean_solved_ply": 13.275,
+  "mean_exact_nodes": 1797.25
+ },
+ {
+  "gen": 194,
+  "loss": 0.5837826872399876,
+  "fresh": 575,
+  "sim_s": 0.37096687499433756,
+  "fit_s": 0.006832790997577831,
+  "solved_games": 40,
+  "mean_solved_ply": 13.375,
+  "mean_exact_nodes": 1823.625
+ },
+ {
+  "gen": 195,
+  "loss": 0.5812330799898844,
+  "fresh": 550,
+  "sim_s": 0.37133900000480935,
+  "fit_s": 0.0058459579886402935,
+  "solved_games": 40,
+  "mean_solved_ply": 12.75,
+  "mean_exact_nodes": 1537.975
+ },
+ {
+  "gen": 196,
+  "loss": 0.5966097442188067,
+  "fresh": 547,
+  "sim_s": 0.5668269169982523,
+  "fit_s": 0.00593416701303795,
+  "solved_games": 40,
+  "mean_solved_ply": 12.675,
+  "mean_exact_nodes": 1485.125
+ },
+ {
+  "gen": 197,
+  "loss": 0.5978653634423743,
+  "fresh": 552,
+  "sim_s": 0.32002470799488947,
+  "fit_s": 0.013932832982391119,
+  "solved_games": 40,
+  "mean_solved_ply": 12.8,
+  "mean_exact_nodes": 1563.85
+ },
+ {
+  "gen": 198,
+  "loss": 0.5841436413050264,
+  "fresh": 563,
+  "sim_s": 0.4041252919996623,
+  "fit_s": 0.007218332990305498,
+  "solved_games": 40,
+  "mean_solved_ply": 13.075,
+  "mean_exact_nodes": 1699.875
+ },
+ {
+  "gen": 199,
+  "loss": 0.5863877907530319,
+  "fresh": 555,
+  "sim_s": 0.26558991699130274,
+  "fit_s": 0.01746729199658148,
+  "solved_games": 40,
+  "mean_solved_ply": 12.875,
+  "mean_exact_nodes": 1632.0
+ },
+ {
+  "gen": 200,
+  "loss": 0.5855421614364706,
+  "fresh": 565,
+  "sim_s": 0.32903437499771826,
+  "fit_s": 0.005919707997236401,
+  "solved_games": 40,
+  "mean_solved_ply": 13.125,
+  "mean_exact_nodes": 1711.325
+ },
+ {
+  "gen": 201,
+  "loss": 0.5851548684616038,
+  "fresh": 550,
+  "sim_s": 0.28959087500697933,
+  "fit_s": 0.008652916993014514,
+  "solved_games": 40,
+  "mean_solved_ply": 12.75,
+  "mean_exact_nodes": 1517.75
+ },
+ {
+  "gen": 202,
+  "loss": 0.5951389039057846,
+  "fresh": 578,
+  "sim_s": 0.3135408340021968,
+  "fit_s": 0.00579525000648573,
+  "solved_games": 40,
+  "mean_solved_ply": 13.45,
+  "mean_exact_nodes": 1892.175
+ },
+ {
+  "gen": 203,
+  "loss": 0.5868684617885048,
+  "fresh": 559,
+  "sim_s": 0.29105066700140014,
+  "fit_s": 0.005893666995689273,
+  "solved_games": 40,
+  "mean_solved_ply": 12.975,
+  "mean_exact_nodes": 1647.675
+ },
+ {
+  "gen": 204,
+  "loss": 0.599004179360423,
+  "fresh": 565,
+  "sim_s": 0.4641275830217637,
+  "fit_s": 0.0058789169997908175,
+  "solved_games": 40,
+  "mean_solved_ply": 13.125,
+  "mean_exact_nodes": 1718.6
+ },
+ {
+  "gen": 205,
+  "loss": 0.585420972385479,
+  "fresh": 552,
+  "sim_s": 0.34865920900483616,
+  "fit_s": 0.005836334021296352,
+  "solved_games": 40,
+  "mean_solved_ply": 12.8,
+  "mean_exact_nodes": 1542.8
+ },
+ {
+  "gen": 206,
+  "loss": 0.5806672164956194,
+  "fresh": 571,
+  "sim_s": 0.2962786669959314,
+  "fit_s": 0.00572104100137949,
+  "solved_games": 40,
+  "mean_solved_ply": 13.275,
+  "mean_exact_nodes": 1832.775
+ },
+ {
+  "gen": 207,
+  "loss": 0.5819700445032162,
+  "fresh": 553,
+  "sim_s": 0.31641316702007316,
+  "fit_s": 0.005991208978230134,
+  "solved_games": 40,
+  "mean_solved_ply": 12.825,
+  "mean_exact_nodes": 1583.75
+ },
+ {
+  "gen": 208,
+  "loss": 0.5833626069724583,
+  "fresh": 575,
+  "sim_s": 0.26520404100301675,
+  "fit_s": 0.010338416992453858,
+  "solved_games": 40,
+  "mean_solved_ply": 13.375,
+  "mean_exact_nodes": 1814.5
+ },
+ {
+  "gen": 209,
+  "loss": 0.592018043715197,
+  "fresh": 571,
+  "sim_s": 0.3213173339900095,
+  "fit_s": 0.005683583003701642,
+  "solved_games": 40,
+  "mean_solved_ply": 13.275,
+  "mean_exact_nodes": 1787.9
+ },
+ {
+  "gen": 210,
+  "loss": 0.5828272522418886,
+  "fresh": 566,
+  "sim_s": 0.2766663329966832,
+  "fit_s": 0.005857415992068127,
+  "solved_games": 40,
+  "mean_solved_ply": 13.15,
+  "mean_exact_nodes": 1756.325
+ },
+ {
+  "gen": 211,
+  "loss": 0.5899175813721986,
+  "fresh": 585,
+  "sim_s": 0.2867273750016466,
+  "fit_s": 0.005592500005150214,
+  "solved_games": 40,
+  "mean_solved_ply": 13.625,
+  "mean_exact_nodes": 1948.25
+ },
+ {
+  "gen": 212,
+  "loss": 0.583156925124036,
+  "fresh": 585,
+  "sim_s": 0.2883475419948809,
+  "fit_s": 0.005825667001772672,
+  "solved_games": 40,
+  "mean_solved_ply": 13.625,
+  "mean_exact_nodes": 1924.025
+ },
+ {
+  "gen": 213,
+  "loss": 0.5815692382567693,
+  "fresh": 548,
+  "sim_s": 0.3625058750039898,
+  "fit_s": 0.00575675000436604,
+  "solved_games": 40,
+  "mean_solved_ply": 12.7,
+  "mean_exact_nodes": 1495.625
+ },
+ {
+  "gen": 214,
+  "loss": 0.5926541483838421,
+  "fresh": 556,
+  "sim_s": 0.18296470897621475,
+  "fit_s": 0.006799334019888192,
+  "solved_games": 40,
+  "mean_solved_ply": 12.9,
+  "mean_exact_nodes": 1620.7
+ },
+ {
+  "gen": 215,
+  "loss": 0.5828006830840635,
+  "fresh": 580,
+  "sim_s": 0.17687162500806153,
+  "fit_s": 0.005676667002262548,
+  "solved_games": 40,
+  "mean_solved_ply": 13.5,
+  "mean_exact_nodes": 1888.775
+ },
+ {
+  "gen": 216,
+  "loss": 0.5902412354796673,
+  "fresh": 564,
+  "sim_s": 0.1673586659890134,
+  "fit_s": 0.005724541988456622,
+  "solved_games": 40,
+  "mean_solved_ply": 13.1,
+  "mean_exact_nodes": 1731.75
+ },
+ {
+  "gen": 217,
+  "loss": 0.5897844317651307,
+  "fresh": 555,
+  "sim_s": 0.14913949999026954,
+  "fit_s": 0.005684917006874457,
+  "solved_games": 40,
+  "mean_solved_ply": 12.875,
+  "mean_exact_nodes": 1606.725
+ },
+ {
+  "gen": 218,
+  "loss": 0.5811366516276212,
+  "fresh": 547,
+  "sim_s": 0.1489741249824874,
+  "fit_s": 0.005760083004133776,
+  "solved_games": 40,
+  "mean_solved_ply": 12.675,
+  "mean_exact_nodes": 1477.825
+ },
+ {
+  "gen": 219,
+  "loss": 0.5818164400170385,
+  "fresh": 552,
+  "sim_s": 0.1470826250151731,
+  "fit_s": 0.005595666007138789,
+  "solved_games": 40,
+  "mean_solved_ply": 12.8,
+  "mean_exact_nodes": 1579.975
+ },
+ {
+  "gen": 220,
+  "loss": 0.5902104309454183,
+  "fresh": 563,
+  "sim_s": 0.1487278749991674,
+  "fit_s": 0.0055991249973885715,
+  "solved_games": 40,
+  "mean_solved_ply": 13.075,
+  "mean_exact_nodes": 1759.45
+ },
+ {
+  "gen": 221,
+  "loss": 0.5783770679643421,
+  "fresh": 574,
+  "sim_s": 0.15285541597404517,
+  "fit_s": 0.005896708986256272,
+  "solved_games": 40,
+  "mean_solved_ply": 13.35,
+  "mean_exact_nodes": 1841.625
+ },
+ {
+  "gen": 222,
+  "loss": 0.5917484040022489,
+  "fresh": 568,
+  "sim_s": 0.14991170799476095,
+  "fit_s": 0.005622707976726815,
+  "solved_games": 40,
+  "mean_solved_ply": 13.2,
+  "mean_exact_nodes": 1741.625
+ },
+ {
+  "gen": 223,
+  "loss": 0.5815769738056928,
+  "fresh": 568,
+  "sim_s": 0.16383408301044255,
+  "fit_s": 0.005575791990850121,
+  "solved_games": 40,
+  "mean_solved_ply": 13.2,
+  "mean_exact_nodes": 1708.075
+ },
+ {
+  "gen": 224,
+  "loss": 0.5830141276174441,
+  "fresh": 559,
+  "sim_s": 0.1496473749866709,
+  "fit_s": 0.00546312500955537,
+  "solved_games": 40,
+  "mean_solved_ply": 12.975,
+  "mean_exact_nodes": 1634.725
+ },
+ {
+  "gen": 225,
+  "loss": 0.5758985657930336,
+  "fresh": 570,
+  "sim_s": 0.15389616700122133,
+  "fit_s": 0.0056805830099619925,
+  "solved_games": 40,
+  "mean_solved_ply": 13.25,
+  "mean_exact_nodes": 1840.825
+ },
+ {
+  "gen": 226,
+  "loss": 0.5811967960827931,
+  "fresh": 562,
+  "sim_s": 0.15400645800400525,
+  "fit_s": 0.005406583979493007,
+  "solved_games": 40,
+  "mean_solved_ply": 13.05,
+  "mean_exact_nodes": 1680.8
+ },
+ {
+  "gen": 227,
+  "loss": 0.5803806850760406,
+  "fresh": 566,
+  "sim_s": 0.15848754200851545,
+  "fit_s": 0.005464125017169863,
+  "solved_games": 40,
+  "mean_solved_ply": 13.15,
+  "mean_exact_nodes": 1693.0
+ },
+ {
+  "gen": 228,
+  "loss": 0.5918837424339258,
+  "fresh": 550,
+  "sim_s": 0.13882970801205374,
+  "fit_s": 0.005728957999963313,
+  "solved_games": 40,
+  "mean_solved_ply": 12.75,
+  "mean_exact_nodes": 1507.875
+ },
+ {
+  "gen": 229,
+  "loss": 0.575224341437192,
+  "fresh": 560,
+  "sim_s": 0.14846129200304858,
+  "fit_s": 0.00558308299514465,
+  "solved_games": 40,
+  "mean_solved_ply": 13.0,
+  "mean_exact_nodes": 1682.95
+ },
+ {
+  "gen": 230,
+  "loss": 0.58798566063176,
+  "fresh": 556,
+  "sim_s": 0.14536483300616965,
+  "fit_s": 0.005687249999027699,
+  "solved_games": 40,
+  "mean_solved_ply": 12.9,
+  "mean_exact_nodes": 1618.5
+ },
+ {
+  "gen": 231,
+  "loss": 0.5793952847782949,
+  "fresh": 538,
+  "sim_s": 0.14205016600317322,
+  "fit_s": 0.005626500002108514,
+  "solved_games": 40,
+  "mean_solved_ply": 12.45,
+  "mean_exact_nodes": 1354.35
+ },
+ {
+  "gen": 232,
+  "loss": 0.5890320098489831,
+  "fresh": 561,
+  "sim_s": 0.14405295799952,
+  "fit_s": 0.005780542007414624,
+  "solved_games": 40,
+  "mean_solved_ply": 13.025,
+  "mean_exact_nodes": 1658.075
+ },
+ {
+  "gen": 233,
+  "loss": 0.5819899506846571,
+  "fresh": 541,
+  "sim_s": 0.13798595799016766,
+  "fit_s": 0.005612416978692636,
+  "solved_games": 40,
+  "mean_solved_ply": 12.525,
+  "mean_exact_nodes": 1380.15
+ },
+ {
+  "gen": 234,
+  "loss": 0.5777453098161921,
+  "fresh": 559,
+  "sim_s": 0.15045924999867566,
+  "fit_s": 0.005638665985316038,
+  "solved_games": 40,
+  "mean_solved_ply": 12.975,
+  "mean_exact_nodes": 1661.125
+ },
+ {
+  "gen": 235,
+  "loss": 0.5906260986854126,
+  "fresh": 582,
+  "sim_s": 0.15514745897962712,
+  "fit_s": 0.005752708006184548,
+  "solved_games": 40,
+  "mean_solved_ply": 13.55,
+  "mean_exact_nodes": 1918.25
+ },
+ {
+  "gen": 236,
+  "loss": 0.5887512540165757,
+  "fresh": 557,
+  "sim_s": 0.15092533300048672,
+  "fit_s": 0.007128249999368563,
+  "solved_games": 40,
+  "mean_solved_ply": 12.925,
+  "mean_exact_nodes": 1669.775
+ },
+ {
+  "gen": 237,
+  "loss": 0.5943459217682527,
+  "fresh": 537,
+  "sim_s": 0.2538230840000324,
+  "fit_s": 0.007347542006755248,
+  "solved_games": 40,
+  "mean_solved_ply": 12.425,
+  "mean_exact_nodes": 1380.5
+ },
+ {
+  "gen": 238,
+  "loss": 0.5778113300734915,
+  "fresh": 558,
+  "sim_s": 0.262586958007887,
+  "fit_s": 0.009597958996891975,
+  "solved_games": 40,
+  "mean_solved_ply": 12.95,
+  "mean_exact_nodes": 1649.45
+ },
+ {
+  "gen": 239,
+  "loss": 0.5878560866582672,
+  "fresh": 558,
+  "sim_s": 0.2642998749797698,
+  "fit_s": 0.009332042012829334,
+  "solved_games": 40,
+  "mean_solved_ply": 12.95,
+  "mean_exact_nodes": 1613.825
+ },
+ {
+  "gen": 240,
+  "loss": 0.5948984638832784,
+  "fresh": 559,
+  "sim_s": 0.23820758299552836,
+  "fit_s": 0.009701915987534449,
+  "solved_games": 40,
+  "mean_solved_ply": 12.975,
+  "mean_exact_nodes": 1655.2
+ },
+ {
+  "gen": 241,
+  "loss": 0.5817870905460907,
+  "fresh": 565,
+  "sim_s": 0.2454174169979524,
+  "fit_s": 0.005842291022418067,
+  "solved_games": 40,
+  "mean_solved_ply": 13.125,
+  "mean_exact_nodes": 1712.975
+ },
+ {
+  "gen": 242,
+  "loss": 0.5792505912418686,
+  "fresh": 575,
+  "sim_s": 0.2546469579974655,
+  "fit_s": 0.006900499982293695,
+  "solved_games": 40,
+  "mean_solved_ply": 13.375,
+  "mean_exact_nodes": 1874.475
+ },
+ {
+  "gen": 243,
+  "loss": 0.579356796219042,
+  "fresh": 544,
+  "sim_s": 0.24385674999211915,
+  "fit_s": 0.005970750004053116,
+  "solved_games": 40,
+  "mean_solved_ply": 12.6,
+  "mean_exact_nodes": 1449.825
+ },
+ {
+  "gen": 244,
+  "loss": 0.584530328748875,
+  "fresh": 554,
+  "sim_s": 0.24894279200816527,
+  "fit_s": 0.011365207989001647,
+  "solved_games": 40,
+  "mean_solved_ply": 12.85,
+  "mean_exact_nodes": 1575.925
+ },
+ {
+  "gen": 245,
+  "loss": 0.5889033224011108,
+  "fresh": 558,
+  "sim_s": 0.25934045799658634,
+  "fit_s": 0.005941125011304393,
+  "solved_games": 40,
+  "mean_solved_ply": 12.95,
+  "mean_exact_nodes": 1633.075
+ },
+ {
+  "gen": 246,
+  "loss": 0.5845546909993172,
+  "fresh": 546,
+  "sim_s": 0.2374698749918025,
+  "fit_s": 0.008103125001071021,
+  "solved_games": 40,
+  "mean_solved_ply": 12.65,
+  "mean_exact_nodes": 1526.5
+ },
+ {
+  "gen": 247,
+  "loss": 0.5862700939498555,
+  "fresh": 545,
+  "sim_s": 0.22770649997983128,
+  "fit_s": 0.005896708986256272,
+  "solved_games": 40,
+  "mean_solved_ply": 12.625,
+  "mean_exact_nodes": 1477.825
+ },
+ {
+  "gen": 248,
+  "loss": 0.588412997351045,
+  "fresh": 547,
+  "sim_s": 0.24643308299710043,
+  "fit_s": 0.005927000020164996,
+  "solved_games": 40,
+  "mean_solved_ply": 12.675,
+  "mean_exact_nodes": 1522.675
+ },
+ {
+  "gen": 249,
+  "loss": 0.5880057333805945,
+  "fresh": 552,
+  "sim_s": 0.23941020798520185,
+  "fit_s": 0.006081166997319087,
+  "solved_games": 40,
+  "mean_solved_ply": 12.8,
+  "mean_exact_nodes": 1513.2
+ },
+ {
+  "gen": 250,
+  "loss": 0.5964726246720272,
+  "fresh": 540,
+  "sim_s": 0.23979645801591687,
+  "fit_s": 0.007084333017701283,
+  "solved_games": 40,
+  "mean_solved_ply": 12.5,
+  "mean_exact_nodes": 1409.05
+ },
+ {
+  "gen": 251,
+  "loss": 0.5774487048154681,
+  "fresh": 548,
+  "sim_s": 0.21791133299120702,
+  "fit_s": 0.006534374988405034,
+  "solved_games": 40,
+  "mean_solved_ply": 12.7,
+  "mean_exact_nodes": 1492.15
+ },
+ {
+  "gen": 252,
+  "loss": 0.5810331120742168,
+  "fresh": 549,
+  "sim_s": 0.24917033399106003,
+  "fit_s": 0.009871582995401695,
+  "solved_games": 40,
+  "mean_solved_ply": 12.725,
+  "mean_exact_nodes": 1536.125
+ },
+ {
+  "gen": 253,
+  "loss": 0.5843133739913133,
+  "fresh": 545,
+  "sim_s": 0.22304412501398474,
+  "fit_s": 0.0058278749929741025,
+  "solved_games": 40,
+  "mean_solved_ply": 12.625,
+  "mean_exact_nodes": 1490.7
+ },
+ {
+  "gen": 254,
+  "loss": 0.5854403579078984,
+  "fresh": 543,
+  "sim_s": 0.21661758297705092,
+  "fit_s": 0.010023459006333724,
+  "solved_games": 40,
+  "mean_solved_ply": 12.575,
+  "mean_exact_nodes": 1446.225
+ },
+ {
+  "gen": 255,
+  "loss": 0.5941212114210225,
+  "fresh": 541,
+  "sim_s": 0.2363077919872012,
+  "fit_s": 0.007342500000959262,
+  "solved_games": 40,
+  "mean_solved_ply": 12.525,
+  "mean_exact_nodes": 1425.775
+ },
+ {
+  "gen": 256,
+  "loss": 0.5874686633224946,
+  "fresh": 561,
+  "sim_s": 0.21683091699378565,
+  "fit_s": 0.005894000001717359,
+  "solved_games": 40,
+  "mean_solved_ply": 13.025,
+  "mean_exact_nodes": 1672.975
+ },
+ {
+  "gen": 257,
+  "loss": 0.5838817690209844,
+  "fresh": 550,
+  "sim_s": 0.24691579100908712,
+  "fit_s": 0.010356624989071861,
+  "solved_games": 40,
+  "mean_solved_ply": 12.75,
+  "mean_exact_nodes": 1520.4
+ },
+ {
+  "gen": 258,
+  "loss": 0.5886839641804,
+  "fresh": 555,
+  "sim_s": 0.23998054198455065,
+  "fit_s": 0.005974332976620644,
+  "solved_games": 40,
+  "mean_solved_ply": 12.875,
+  "mean_exact_nodes": 1583.425
+ },
+ {
+  "gen": 259,
+  "loss": 0.5862091474485946,
+  "fresh": 539,
+  "sim_s": 0.2269813329912722,
+  "fit_s": 0.005827375018270686,
+  "solved_games": 40,
+  "mean_solved_ply": 12.475,
+  "mean_exact_nodes": 1390.15
+ },
+ {
+  "gen": 260,
+  "loss": 0.5770153095015232,
+  "fresh": 554,
+  "sim_s": 0.21230170800117776,
+  "fit_s": 0.010509082989301533,
+  "solved_games": 40,
+  "mean_solved_ply": 12.85,
+  "mean_exact_nodes": 1593.5
+ },
+ {
+  "gen": 261,
+  "loss": 0.5884524578109448,
+  "fresh": 548,
+  "sim_s": 0.22415916598401964,
+  "fit_s": 0.007973625004524365,
+  "solved_games": 40,
+  "mean_solved_ply": 12.7,
+  "mean_exact_nodes": 1501.125
+ },
+ {
+  "gen": 262,
+  "loss": 0.5988351893179662,
+  "fresh": 548,
+  "sim_s": 0.22529258398571983,
+  "fit_s": 0.006782916985685006,
+  "solved_games": 40,
+  "mean_solved_ply": 12.7,
+  "mean_exact_nodes": 1563.225
+ },
+ {
+  "gen": 263,
+  "loss": 0.5854487027091242,
+  "fresh": 541,
+  "sim_s": 0.24050579199683852,
+  "fit_s": 0.009609792003175244,
+  "solved_games": 40,
+  "mean_solved_ply": 12.525,
+  "mean_exact_nodes": 1453.475
+ },
+ {
+  "gen": 264,
+  "loss": 0.5683663339260109,
+  "fresh": 556,
+  "sim_s": 0.25308254099218175,
+  "fit_s": 0.006001834000926465,
+  "solved_games": 40,
+  "mean_solved_ply": 12.9,
+  "mean_exact_nodes": 1585.9
+ },
+ {
+  "gen": 265,
+  "loss": 0.5910915092948872,
+  "fresh": 535,
+  "sim_s": 0.21331875000032596,
+  "fit_s": 0.005923250020714477,
+  "solved_games": 40,
+  "mean_solved_ply": 12.375,
+  "mean_exact_nodes": 1406.575
+ },
+ {
+  "gen": 266,
+  "loss": 0.5853405045775429,
+  "fresh": 539,
+  "sim_s": 0.2310307910083793,
+  "fit_s": 0.006015958002535626,
+  "solved_games": 40,
+  "mean_solved_ply": 12.475,
+  "mean_exact_nodes": 1373.05
+ },
+ {
+  "gen": 267,
+  "loss": 0.5840145032386329,
+  "fresh": 522,
+  "sim_s": 0.22031250002328306,
+  "fit_s": 0.005874374997802079,
+  "solved_games": 40,
+  "mean_solved_ply": 12.05,
+  "mean_exact_nodes": 1169.975
+ },
+ {
+  "gen": 268,
+  "loss": 0.57486236155955,
+  "fresh": 547,
+  "sim_s": 0.2169315000064671,
+  "fit_s": 0.009783499990589917,
+  "solved_games": 40,
+  "mean_solved_ply": 12.675,
+  "mean_exact_nodes": 1493.15
+ },
+ {
+  "gen": 269,
+  "loss": 0.5821044569434065,
+  "fresh": 556,
+  "sim_s": 0.23312779198749922,
+  "fit_s": 0.005918415990890935,
+  "solved_games": 40,
+  "mean_solved_ply": 12.9,
+  "mean_exact_nodes": 1557.625
+ },
+ {
+  "gen": 270,
+  "loss": 0.5821798649130154,
+  "fresh": 543,
+  "sim_s": 0.23310283300816081,
+  "fit_s": 0.008785833982983604,
+  "solved_games": 40,
+  "mean_solved_ply": 12.575,
+  "mean_exact_nodes": 1486.975
+ },
+ {
+  "gen": 271,
+  "loss": 0.58514337409932,
+  "fresh": 533,
+  "sim_s": 0.22862150002038106,
+  "fit_s": 0.006069666997063905,
+  "solved_games": 40,
+  "mean_solved_ply": 12.325,
+  "mean_exact_nodes": 1352.6
+ },
+ {
+  "gen": 272,
+  "loss": 0.5827363307527706,
+  "fresh": 524,
+  "sim_s": 0.23423375000129454,
+  "fit_s": 0.00595283298753202,
+  "solved_games": 40,
+  "mean_solved_ply": 12.1,
+  "mean_exact_nodes": 1253.325
+ },
+ {
+  "gen": 273,
+  "loss": 0.5740805571564893,
+  "fresh": 551,
+  "sim_s": 0.23631312500219792,
+  "fit_s": 0.006509333004942164,
+  "solved_games": 40,
+  "mean_solved_ply": 12.775,
+  "mean_exact_nodes": 1555.55
+ },
+ {
+  "gen": 274,
+  "loss": 0.5831200927806324,
+  "fresh": 522,
+  "sim_s": 0.27676337500452064,
+  "fit_s": 0.0067707920097745955,
+  "solved_games": 40,
+  "mean_solved_ply": 12.05,
+  "mean_exact_nodes": 1170.8
+ },
+ {
+  "gen": 275,
+  "loss": 0.5851611485160175,
+  "fresh": 521,
+  "sim_s": 0.2281115000077989,
+  "fit_s": 0.006173667003167793,
+  "solved_games": 40,
+  "mean_solved_ply": 12.025,
+  "mean_exact_nodes": 1142.275
+ },
+ {
+  "gen": 276,
+  "loss": 0.580696023479104,
+  "fresh": 536,
+  "sim_s": 0.22953283300739713,
+  "fit_s": 0.005978542001685128,
+  "solved_games": 40,
+  "mean_solved_ply": 12.4,
+  "mean_exact_nodes": 1366.2
+ },
+ {
+  "gen": 277,
+  "loss": 0.5832606592751787,
+  "fresh": 544,
+  "sim_s": 0.2244320419849828,
+  "fit_s": 0.006055167003069073,
+  "solved_games": 40,
+  "mean_solved_ply": 12.6,
+  "mean_exact_nodes": 1414.95
+ },
+ {
+  "gen": 278,
+  "loss": 0.5706212266605227,
+  "fresh": 557,
+  "sim_s": 0.22002825001254678,
+  "fit_s": 0.008374999975785613,
+  "solved_games": 40,
+  "mean_solved_ply": 12.925,
+  "mean_exact_nodes": 1618.325
+ },
+ {
+  "gen": 279,
+  "loss": 0.5837327639877657,
+  "fresh": 549,
+  "sim_s": 0.21289316599722952,
+  "fit_s": 0.005946749995928258,
+  "solved_games": 40,
+  "mean_solved_ply": 12.725,
+  "mean_exact_nodes": 1476.575
+ },
+ {
+  "gen": 280,
+  "loss": 0.5802206099854056,
+  "fresh": 558,
+  "sim_s": 0.26474366601905786,
+  "fit_s": 0.00905629200860858,
+  "solved_games": 40,
+  "mean_solved_ply": 12.95,
+  "mean_exact_nodes": 1600.15
+ },
+ {
+  "gen": 281,
+  "loss": 0.5824808493536046,
+  "fresh": 554,
+  "sim_s": 0.23697320799692534,
+  "fit_s": 0.006079874990973622,
+  "solved_games": 40,
+  "mean_solved_ply": 12.85,
+  "mean_exact_nodes": 1547.275
+ },
+ {
+  "gen": 282,
+  "loss": 0.5884729803640986,
+  "fresh": 516,
+  "sim_s": 0.22755924999364652,
+  "fit_s": 0.007320833014091477,
+  "solved_games": 40,
+  "mean_solved_ply": 11.9,
+  "mean_exact_nodes": 1107.775
+ },
+ {
+  "gen": 283,
+  "loss": 0.5846780009264377,
+  "fresh": 537,
+  "sim_s": 0.21974645799491554,
+  "fit_s": 0.011029334011254832,
+  "solved_games": 40,
+  "mean_solved_ply": 12.425,
+  "mean_exact_nodes": 1365.4
+ },
+ {
+  "gen": 284,
+  "loss": 0.5801894177575524,
+  "fresh": 547,
+  "sim_s": 0.23758229200029746,
+  "fit_s": 0.01216958399163559,
+  "solved_games": 40,
+  "mean_solved_ply": 12.675,
+  "mean_exact_nodes": 1491.175
+ },
+ {
+  "gen": 285,
+  "loss": 0.5859700401451451,
+  "fresh": 566,
+  "sim_s": 0.2696924160118215,
+  "fit_s": 0.005978792003588751,
+  "solved_games": 40,
+  "mean_solved_ply": 13.15,
+  "mean_exact_nodes": 1702.05
+ },
+ {
+  "gen": 286,
+  "loss": 0.5813170417142678,
+  "fresh": 521,
+  "sim_s": 0.22189795901067555,
+  "fit_s": 0.009664208977483213,
+  "solved_games": 40,
+  "mean_solved_ply": 12.025,
+  "mean_exact_nodes": 1130.875
+ },
+ {
+  "gen": 287,
+  "loss": 0.5733887541563858,
+  "fresh": 539,
+  "sim_s": 0.22910308299469762,
+  "fit_s": 0.005891207983950153,
+  "solved_games": 40,
+  "mean_solved_ply": 12.475,
+  "mean_exact_nodes": 1364.55
+ },
+ {
+  "gen": 288,
+  "loss": 0.5734971020900116,
+  "fresh": 547,
+  "sim_s": 0.24692549998871982,
+  "fit_s": 0.006026749993907288,
+  "solved_games": 40,
+  "mean_solved_ply": 12.675,
+  "mean_exact_nodes": 1480.325
+ },
+ {
+  "gen": 289,
+  "loss": 0.5743704329578218,
+  "fresh": 546,
+  "sim_s": 0.23178424997604452,
+  "fit_s": 0.006107749999500811,
+  "solved_games": 40,
+  "mean_solved_ply": 12.65,
+  "mean_exact_nodes": 1460.7
+ },
+ {
+  "gen": 290,
+  "loss": 0.576328850353629,
+  "fresh": 530,
+  "sim_s": 0.242423083022004,
+  "fit_s": 0.008489749976433814,
+  "solved_games": 40,
+  "mean_solved_ply": 12.25,
+  "mean_exact_nodes": 1267.375
+ },
+ {
+  "gen": 291,
+  "loss": 0.5836689142379599,
+  "fresh": 531,
+  "sim_s": 0.23402270799851976,
+  "fit_s": 0.006070750008802861,
+  "solved_games": 40,
+  "mean_solved_ply": 12.275,
+  "mean_exact_nodes": 1296.35
+ },
+ {
+  "gen": 292,
+  "loss": 0.5783699981975878,
+  "fresh": 527,
+  "sim_s": 0.2872379579930566,
+  "fit_s": 0.008523124997736886,
+  "solved_games": 40,
+  "mean_solved_ply": 12.175,
+  "mean_exact_nodes": 1220.55
+ },
+ {
+  "gen": 293,
+  "loss": 0.5687752189644825,
+  "fresh": 549,
+  "sim_s": 0.25802162499167025,
+  "fit_s": 0.00895137499901466,
+  "solved_games": 40,
+  "mean_solved_ply": 12.725,
+  "mean_exact_nodes": 1477.35
+ },
+ {
+  "gen": 294,
+  "loss": 0.5819941830362805,
+  "fresh": 523,
+  "sim_s": 0.2940592920058407,
+  "fit_s": 0.006073208001907915,
+  "solved_games": 40,
+  "mean_solved_ply": 12.075,
+  "mean_exact_nodes": 1165.85
+ },
+ {
+  "gen": 295,
+  "loss": 0.5879997557598369,
+  "fresh": 522,
+  "sim_s": 0.21588483301457018,
+  "fit_s": 0.006739458010997623,
+  "solved_games": 40,
+  "mean_solved_ply": 12.05,
+  "mean_exact_nodes": 1171.175
+ },
+ {
+  "gen": 296,
+  "loss": 0.5782800031977325,
+  "fresh": 533,
+  "sim_s": 0.29474549999576993,
+  "fit_s": 0.008278332999907434,
+  "solved_games": 40,
+  "mean_solved_ply": 12.325,
+  "mean_exact_nodes": 1288.7
+ },
+ {
+  "gen": 297,
+  "loss": 0.5814994190060032,
+  "fresh": 538,
+  "sim_s": 0.2750397089985199,
+  "fit_s": 0.006066542002372444,
+  "solved_games": 40,
+  "mean_solved_ply": 12.45,
+  "mean_exact_nodes": 1366.025
+ },
+ {
+  "gen": 298,
+  "loss": 0.5892621443064585,
+  "fresh": 518,
+  "sim_s": 0.39863091698498465,
+  "fit_s": 0.015200207999441773,
+  "solved_games": 40,
+  "mean_solved_ply": 11.95,
+  "mean_exact_nodes": 1121.5
+ },
+ {
+  "gen": 299,
+  "loss": 0.5921940793547271,
+  "fresh": 525,
+  "sim_s": 0.25572216699947603,
+  "fit_s": 0.01159574999473989,
+  "solved_games": 40,
+  "mean_solved_ply": 12.125,
+  "mean_exact_nodes": 1164.675
+ },
+ {
+  "gen": 300,
+  "loss": 0.5825576664080095,
+  "fresh": 524,
+  "sim_s": 0.22766583401244134,
+  "fit_s": 0.00620274999528192,
+  "solved_games": 40,
+  "mean_solved_ply": 12.1,
+  "mean_exact_nodes": 1178.125
+ }
+]

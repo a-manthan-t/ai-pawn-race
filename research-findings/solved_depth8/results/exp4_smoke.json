@@ -1,0 +1,40 @@
+{
+  "args": {
+    "games": 64,
+    "depth": 6,
+    "a_mode": "baseline",
+    "b_mode": "baseline",
+    "model_a": "/Users/manthan/Desktop/ai-pawn-race/research-findings/solved_depth8/snapshot/ai_model.json",
+    "model_b": "/Users/manthan/Desktop/ai-pawn-race/research-findings/solved_depth8/snapshot/ai_model.json",
+    "ex_budget": 20000,
+    "min_ply": 8,
+    "use_losing": false,
+    "workers": 8,
+    "out": "research-findings/solved_depth8/results/exp4_smoke"
+  },
+  "total_wall_seconds": 21.866239875002066,
+  "totals": {
+    "a_wins": 32,
+    "b_wins": 32,
+    "draws": 0,
+    "a_moves": 801,
+    "b_moves": 801,
+    "a_exact_attempts": 0,
+    "a_exact_solved": 0,
+    "a_exact_win_moves": 0,
+    "a_exact_loss_moves": 0,
+    "b_exact_attempts": 0,
+    "b_exact_solved": 0,
+    "b_exact_win_moves": 0,
+    "b_exact_loss_moves": 0,
+    "games": 64
+  },
+  "a_win_pct": 50.0,
+  "ci95": [
+    38.10188849321495,
+    61.89811150678505
+  ],
+  "mean_moves": 25.03125,
+  "a_solved_frac": 0.0,
+  "b_solved_frac": 0.0
+}

@@ -1,0 +1,27 @@
+{
+  "args": {
+    "games": 64,
+    "depth": 6,
+    "ex_budget": 20000,
+    "child_budget": 50000,
+    "min_ply": 8,
+    "workers": 8,
+    "model": "/Users/manthan/Desktop/ai-pawn-race/research-findings/solved_depth8/snapshot/ai_model.json",
+    "out": "research-findings/solved_depth8/results/exp4_audit_d6_64"
+  },
+  "wall_seconds": 29.89128625000012,
+  "totals": {
+    "games": 64,
+    "moves": 1602,
+    "exact_attempts": 1090,
+    "exact_solved": 932,
+    "winning_positions": 496,
+    "losing_positions": 436,
+    "win_move_checks_solved": 496,
+    "win_move_kept": 468,
+    "win_move_blundered": 28,
+    "win_move_unresolved": 0
+  },
+  "win_move_blunder_frac": 0.056451612903225805,
+  "win_move_kept_frac": 0.9435483870967742
+}

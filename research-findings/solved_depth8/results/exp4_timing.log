@@ -1,0 +1,6 @@
+baseline {'moves': 402, 'attempts': 0, 'solved': 0, 'win_moves': 0, 'loss_moves': 0, 'exact_s': 0.0, 'search_s': 0.0, 'total_s': 3.256060500018066, 's_per_game': 0.2035037812511291}
+win_only_b20k {'moves': 464, 'attempts': 336, 'solved': 302, 'win_moves': 156, 'loss_moves': 0, 'exact_s': 0.17380474382662214, 'search_s': 0.0, 'total_s': 3.153092375025153, 's_per_game': 0.19706827343907207}
+both_b20k {'moves': 416, 'attempts': 288, 'solved': 254, 'win_moves': 132, 'loss_moves': 122, 'exact_s': 0.11123229912482202, 'search_s': 0.0, 'total_s': 2.918469999975059, 's_per_game': 0.1824043749984412}
+tl baseline {'moves': 229, 'attempts': 0, 'solved': 0, 'win_moves': 0, 'loss_moves': 0, 'exact_s': 0.0, 'search_s': 55.93319038115442, 'total_s': 55.9434338749852, 's_per_game': 6.99292923437315}
+tl win_only_b20k {'moves': 254, 'attempts': 188, 'solved': 165, 'win_moves': 83, 'loss_moves': 0, 'exact_s': 0.07714571006363258, 'search_s': 42.7641049628437, 'total_s': 42.84830429099384, 's_per_game': 5.35603803637423}
+tl both_b20k {'moves': 234, 'attempts': 170, 'solved': 146, 'win_moves': 74, 'loss_moves': 72, 'exact_s': 0.07995437108911574, 'search_s': 22.29243750293972, 'total_s': 22.37725029201829, 's_per_game': 2.797156286502286}

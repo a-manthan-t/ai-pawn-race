@@ -1,0 +1,35 @@
+gen 1/300 loss=0.5880 fresh=541 sim=25.312s fit=0.003s solved=40/40 ply=12.525
+gen 50/300 loss=0.5945 fresh=581 sim=0.288s fit=0.006s solved=40/40 ply=13.525
+gen 100/300 loss=0.5695 fresh=552 sim=0.295s fit=0.006s solved=40/40 ply=12.8
+gen 150/300 loss=0.5905 fresh=572 sim=0.290s fit=0.006s solved=40/40 ply=13.3
+gen 200/300 loss=0.5855 fresh=565 sim=0.329s fit=0.006s solved=40/40 ply=13.125
+gen 250/300 loss=0.5965 fresh=540 sim=0.240s fit=0.007s solved=40/40 ply=12.5
+gen 300/300 loss=0.5826 fresh=524 sim=0.228s fit=0.006s solved=40/40 ply=12.1
+{
+  "args": {
+    "variant": "trunc",
+    "gens": 300,
+    "games": 40,
+    "seed": 201,
+    "threads": 2,
+    "solve_budget": 500,
+    "min_ply": 10,
+    "out_dir": "research-findings/solved_depth8/results/exp7_trunc",
+    "lr": 0.001,
+    "lr_end": 0.0002,
+    "temperature_start": 0.1,
+    "temperature_end": 0.015,
+    "epsilon": 0.05,
+    "ema_decay": 0.995,
+    "replay_size": 100000,
+    "replay_sample": 2000
+  },
+  "wall_seconds": 115.3324954159907,
+  "total_fresh": 168918,
+  "total_sim_s": 112.72935790702468,
+  "total_fit_s": 2.1513807930168696,
+  "final_loss": 0.5825576664080095,
+  "last50_loss": 0.5824075827391247,
+  "mean_solved_games": 39.99666666666667,
+  "model_path": "research-findings/solved_depth8/results/exp7_trunc/model.json"
+}

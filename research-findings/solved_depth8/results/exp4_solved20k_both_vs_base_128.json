@@ -1,0 +1,40 @@
+{
+  "args": {
+    "games": 128,
+    "depth": 6,
+    "a_mode": "solved",
+    "b_mode": "baseline",
+    "model_a": "/Users/manthan/Desktop/ai-pawn-race/research-findings/solved_depth8/snapshot/ai_model.json",
+    "model_b": "/Users/manthan/Desktop/ai-pawn-race/research-findings/solved_depth8/snapshot/ai_model.json",
+    "ex_budget": 20000,
+    "min_ply": 8,
+    "use_losing": true,
+    "workers": 8,
+    "out": "research-findings/solved_depth8/results/exp4_solved20k_both_vs_base_128"
+  },
+  "total_wall_seconds": 34.26321120900684,
+  "totals": {
+    "a_wins": 69,
+    "b_wins": 59,
+    "draws": 0,
+    "a_moves": 1674,
+    "b_moves": 1669,
+    "a_exact_attempts": 1161,
+    "a_exact_solved": 988,
+    "a_exact_win_moves": 642,
+    "a_exact_loss_moves": 346,
+    "b_exact_attempts": 0,
+    "b_exact_solved": 0,
+    "b_exact_win_moves": 0,
+    "b_exact_loss_moves": 0,
+    "games": 128
+  },
+  "a_win_pct": 53.90625,
+  "ci95": [
+    45.28282722913874,
+    62.302032177907286
+  ],
+  "mean_moves": 26.1171875,
+  "a_solved_frac": 0.85099052540913,
+  "b_solved_frac": 0.0
+}

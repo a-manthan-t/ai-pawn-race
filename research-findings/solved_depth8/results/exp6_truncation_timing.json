@@ -1,0 +1,74 @@
+[
+  {
+    "budget": 0,
+    "min_ply": 0,
+    "cpu_seconds_min": 4.450101,
+    "wall_seconds_min": 3.075039166986244,
+    "ms_per_game_cpu": 8.691603515625,
+    "fresh_examples": 13469,
+    "mean_plies": 26.306640625,
+    "solved_frac": 0.0,
+    "mean_solved_ply": null,
+    "mean_exact_nodes_per_game": 0.0
+  },
+  {
+    "budget": 500,
+    "min_ply": 10,
+    "cpu_seconds_min": 4.1909639999999975,
+    "wall_seconds_min": 2.962348041997757,
+    "ms_per_game_cpu": 8.185476562499995,
+    "fresh_examples": 6619,
+    "mean_plies": 12.927734375,
+    "solved_frac": 1.0,
+    "mean_solved_ply": 11.927734375,
+    "mean_exact_nodes_per_game": 1041.56640625
+  },
+  {
+    "budget": 2000,
+    "min_ply": 10,
+    "cpu_seconds_min": 4.673538000000001,
+    "wall_seconds_min": 3.6983461669879034,
+    "ms_per_game_cpu": 9.128003906250001,
+    "fresh_examples": 6211,
+    "mean_plies": 12.130859375,
+    "solved_frac": 1.0,
+    "mean_solved_ply": 11.130859375,
+    "mean_exact_nodes_per_game": 2662.6796875
+  },
+  {
+    "budget": 5000,
+    "min_ply": 8,
+    "cpu_seconds_min": 5.271390999999994,
+    "wall_seconds_min": 4.017319874983514,
+    "ms_per_game_cpu": 10.295685546874989,
+    "fresh_examples": 5877,
+    "mean_plies": 11.478515625,
+    "solved_frac": 1.0,
+    "mean_solved_ply": 10.478515625,
+    "mean_exact_nodes_per_game": 14091.015625
+  },
+  {
+    "budget": 2000,
+    "min_ply": 12,
+    "cpu_seconds_min": 4.2097750000000005,
+    "wall_seconds_min": 3.130432208010461,
+    "ms_per_game_cpu": 8.222216796875001,
+    "fresh_examples": 6760,
+    "mean_plies": 13.203125,
+    "solved_frac": 1.0,
+    "mean_solved_ply": 12.203125,
+    "mean_exact_nodes_per_game": 547.751953125
+  },
+  {
+    "budget": 0,
+    "min_ply": 0,
+    "cpu_seconds_min": 4.709924999999998,
+    "wall_seconds_min": 3.5833981659961864,
+    "ms_per_game_cpu": 9.199072265624997,
+    "fresh_examples": 13469,
+    "mean_plies": 26.306640625,
+    "solved_frac": 0.0,
+    "mean_solved_ply": null,
+    "mean_exact_nodes_per_game": 0.0
+  }
+]
