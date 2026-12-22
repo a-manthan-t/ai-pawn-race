@@ -62,10 +62,11 @@ features feed a 32-unit tanh hidden layer whose sigmoid output is the
 probability (0 to 1) that the side to move wins. To choose a move it runs a
 negamax alpha-beta search (6 plies by default at play time, with the network
 as the leaf evaluator, promotions/captures/most advanced moves ordered first,
-and a small leaf transposition cache); terminal wins score 1.0.
-`search_depth=1`
-reduces this to evaluating every legal successor position and picking the one
-giving the mover the highest win probability. When playing Black it also
+and a small leaf transposition cache); terminal wins score 1.0. Values are
+discounted by `1 - win_delay_penalty` per ply (default `0.02`) so faster wins
+score higher than slower ones. `search_depth=1` reduces this to evaluating
+every legal successor position and picking the one giving the mover the
+highest win probability. When playing Black it also
 chooses the starting position: it scores all 64 White-gap/Black-gap
 combinations from Black's perspective (`1 - P(White wins)`) and announces the
 best one. Gameplay gap selection (`make_gap_chooser`, `DEFAULT_GAP_SEARCH_DEPTH
@@ -77,8 +78,10 @@ sides of games against itself (including Black's start-position choice) with
 epsilon-greedy exploration (epsilon annealed from 0.35 to 0.10) and records
 every visited position. Positions are labelled with lambda-returns
 (`td_lambda` defaults to `0.9`, blending network bootstraps with the final
-outcome; `1.0` is Monte Carlo and `0.0` is one-step TD). The resulting
-examples (plus left-right mirrors) go into a 20,000-position replay buffer;
+outcome; `1.0` is Monte Carlo and `0.0` is one-step TD) discounted by
+`1 - win_delay_penalty` per ply (`--win-delay-penalty`, default `0.02`). The
+resulting examples (plus left-right mirrors) go into a 20,000-position replay
+buffer;
 each generation samples 2,000 positions from it and updates the network with
 AdamW (decoupled weight decay) to fit those targets using binary
 cross-entropy loss. Training always uses fast 1-ply move selection (the
@@ -124,10 +127,10 @@ pr.play_game(
 
 ## Demo
 
-Open `game.html` for a browser replay of a 32-ply self-play game from the
-shipped generation-700 checkpoint using 6-ply alpha-beta search and 2-ply
-gap choice. Black chose gaps `EH` (White missing `e`, Black missing `h`) and
-won by promoting on `f1` on move 16.
+Open `game.html` for a browser replay of a 20-ply self-play game from the
+shipped generation-700 checkpoint using 6-ply alpha-beta search, 2-ply gap
+choice, and the win-delay penalty. Black chose gaps `EH` (White missing `e`,
+Black missing `h`) and won by promoting on `f1` on move 10.
 
 ## Tests
 
