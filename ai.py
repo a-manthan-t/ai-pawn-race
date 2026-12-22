@@ -708,6 +708,53 @@ def _ordered_moves(moves: Sequence[pr.Move]) -> list[pr.Move]:
     return sorted(moves, key=priority, reverse=True)
 
 
+def _canonical_ep(us: int, them: int, ep: int) -> int:
+    """Clear an en passant square nobody can legally capture on."""
+    if not ep:
+        return 0
+    sources = ((ep & pr.NOT_FILE_H) >> 7) | ((ep & pr.NOT_FILE_A) >> 9)
+    return ep if (sources & us) else 0
+
+
+def _gen_ordered(us: int, them: int, ep: int) -> list[pr.Move]:
+    """Generate legal moves directly in alpha-beta search order."""
+    empty = pr.FULL ^ (us | them)
+    moves: list[pr.Move] = []
+    append = moves.append
+    targets = ((us & pr.NOT_FILE_A) << 7) & them
+    while targets:
+        to = targets & -targets
+        targets ^= to
+        append((to >> 7, to, pr.CAPTURE))
+    targets = ((us & pr.NOT_FILE_H) << 9) & them
+    while targets:
+        to = targets & -targets
+        targets ^= to
+        append((to >> 9, to, pr.CAPTURE))
+    if ep:
+        sources = (ep & pr.NOT_FILE_H) >> 7
+        if sources & us:
+            append((sources & -sources, ep, pr.EN_PASSANT))
+        sources = (ep & pr.NOT_FILE_A) >> 9
+        if sources & us:
+            append((sources & -sources, ep, pr.EN_PASSANT))
+    quiet = (us << 8) & empty
+    while quiet:
+        to = 1 << (quiet.bit_length() - 1)
+        quiet ^= to
+        append((to >> 8, to, pr.QUIET))
+    doubles = (((us & pr.RANK_2) << 8) & empty) << 8
+    doubles &= empty
+    while doubles:
+        to = doubles & -doubles
+        doubles ^= to
+        append((to >> 16, to, pr.DOUBLE))
+    return moves
+
+
+_TT_EXACT, _TT_LOWER, _TT_UPPER = 0, 1, 2
+
+
 def _search_value(
     model: ValueNetwork,
     us: int,
@@ -718,39 +765,68 @@ def _search_value(
     beta: float,
     memo: dict[tuple[int, int, int], float] | None = None,
     discount: float = 1.0,
+    tt: dict[tuple[int, int, int], tuple[int, int, float, pr.Move | None]]
+    | None = None,
+    pvs: bool = True,
 ) -> float:
     """Return the side-to-move win probability via alpha-beta search.
 
     ``alpha`` and ``beta`` are bounds from the side to move's perspective.
     The result is exact inside the window and otherwise a fail-soft bound;
-    callers pass ``1 - beta`` and ``1 - alpha`` to the child.  When supplied,
-    ``memo`` caches exact leaf evaluations by position (a transposition
-    table for repeated states).
+    callers pass the transformed child window.  ``tt`` stores depth, bound
+    flag, value, and best move per canonical state; ``pvs`` enables
+    principal-variation search.
     """
     if us == 0:
         return 0.0
+    ep = _canonical_ep(us, them, ep)
+    key = (us, them, ep)
+    tt_move: pr.Move | None = None
+    alpha_orig = alpha
+    if tt is not None:
+        entry = tt.get(key)
+        if entry is not None:
+            entry_depth, flag, cached, tt_move = entry
+            if entry_depth >= depth:
+                if flag == _TT_EXACT:
+                    return cached
+                if flag == _TT_LOWER:
+                    if cached > alpha:
+                        alpha = cached
+                elif cached < beta:
+                    beta = cached
+                if alpha >= beta:
+                    return cached
     if depth <= 0:
         if not pr.has_legal_move(us, them, ep):
             return 0.0
         if them == 0:
             return 1.0
-        key = (us, them, ep)
         if memo is not None:
-            cached = memo.get(key)
-            if cached is not None:
-                return cached
+            cached_leaf = memo.get(key)
+            if cached_leaf is not None:
+                return cached_leaf
         value = _model_value(model, us, them, ep)
         value = min(max(value, 1e-12), math.nextafter(1.0, 0.0))
         if memo is not None:
             memo[key] = value
+        if tt is not None:
+            tt[key] = (0, _TT_EXACT, value, None)
         return value
-    moves = pr.generate_moves(us, them, ep)
-    if not moves:
-        return 0.0
     if them == 0:
         return 1.0
-    moves = _ordered_moves(moves)
+    moves = _gen_ordered(us, them, ep)
+    if not moves:
+        if tt is not None:
+            tt[key] = (depth, _TT_EXACT, 0.0, None)
+        return 0.0
+    if tt_move is not None and tt_move in moves:
+        index = moves.index(tt_move)
+        if index:
+            moves[0], moves[index] = moves[index], moves[0]
     best = 0.0
+    best_move = moves[0]
+    first = True
     for move in moves:
         if move[1] & pr.RANK_8:
             value = 1.0
@@ -758,23 +834,65 @@ def _search_value(
             child = pr.make_child(us, them, ep, move)
             if not pr.has_legal_move(*child):
                 value = 1.0
-            else:
-                opponent = _search_child(
+            elif first or not pvs:
+                low, high = _child_window(alpha, beta, discount)
+                opponent = _search_value(
                     model,
-                    child,
+                    *child,
                     depth - 1,
-                    alpha,
-                    beta,
+                    low,
+                    high,
                     memo,
                     discount,
+                    tt,
+                    pvs,
                 )
                 value = _discounted_value(opponent, discount)
+                first = False
+            else:
+                edge = min(alpha + 1e-12, 1.0)
+                low, high = _child_window(alpha, edge, discount)
+                opponent = _search_value(
+                    model,
+                    *child,
+                    depth - 1,
+                    low,
+                    high,
+                    memo,
+                    discount,
+                    tt,
+                    pvs,
+                )
+                value = _discounted_value(opponent, discount)
+                if alpha < value < beta:
+                    low, high = _child_window(alpha, beta, discount)
+                    opponent = _search_value(
+                        model,
+                        *child,
+                        depth - 1,
+                        low,
+                        high,
+                        memo,
+                        discount,
+                        tt,
+                        pvs,
+                    )
+                    value = _discounted_value(opponent, discount)
         if value > best:
             best = value
+            best_move = move
         if value > alpha:
             alpha = value
         if alpha >= beta:
             break
+    if tt is not None:
+        if best <= alpha_orig:
+            flag = _TT_UPPER
+        elif best >= beta:
+            flag = _TT_LOWER
+        else:
+            flag = _TT_EXACT
+        tt[key] = (depth, flag, best, best_move)
     return best
 
 
@@ -786,10 +904,12 @@ def _search_child(
     beta: float,
     memo: dict[tuple[int, int, int], float] | None,
     discount: float,
+    tt: dict[tuple[int, int, int], tuple[int, int, float, pr.Move | None]]
+    | None = None,
 ) -> float:
     low, high = _child_window(alpha, beta, discount)
     return _search_value(
-        model, *child, depth, low, high, memo, discount
+        model, *child, depth, low, high, memo, discount, tt
     )
 
 
@@ -804,6 +924,8 @@ def _search_move_value(
     beta: float = 1.0,
     memo: dict[tuple[int, int, int], float] | None = None,
     discount: float = 1.0,
+    tt: dict[tuple[int, int, int], tuple[int, int, float, pr.Move | None]]
+    | None = None,
 ) -> float:
     """Return the mover's win probability after legal ``move`` at ``depth``.
 
@@ -819,7 +941,7 @@ def _search_move_value(
     if not pr.has_legal_move(*child):
         return 1.0
     opponent = _search_child(
-        model, child, depth - 1, alpha, beta, memo, discount
+        model, child, depth - 1, alpha, beta, memo, discount, tt
     )
     score = _discounted_value(opponent, discount)
     # Keep non-terminal scores strictly below 1.0 so a saturated model
@@ -874,47 +996,63 @@ def choose_move(
             (move, _score_legal_move(model, us, them, ep, move, discount))
             for move in moves
         ]
+        best_score = max(score for _, score in scored)
+        best_moves = [move for move, score in scored if score == best_score]
+        if rng is None:
+            return best_moves[0]
+        return rng.choice(best_moves)
     else:
-        scored = []
-        alpha = 0.0
+        ordered = _gen_ordered(us, them, ep)
+        for move in ordered:
+            if move[1] & pr.RANK_8:
+                return move
+        tt: dict[
+            tuple[int, int, int], tuple[int, int, float, pr.Move | None]
+        ] = {}
         memo: dict[tuple[int, int, int], float] = {}
-        for move in moves:
-            if rng is None:
-                value = _search_move_value(
-                    model,
-                    us,
-                    them,
-                    ep,
-                    move,
-                    search_depth,
-                    alpha,
-                    1.0,
-                    memo,
-                    discount,
-                )
-            else:
-                value = _search_move_value(
-                    model,
-                    us,
-                    them,
-                    ep,
-                    move,
-                    search_depth,
-                    0.0,
-                    1.0,
-                    memo,
-                    discount,
-                )
-            scored.append((move, value))
-            if value > alpha:
-                alpha = value
-            if rng is None and alpha >= 1.0:
+        best_move = ordered[0]
+        best_value = -1.0
+        for depth in range(1, search_depth + 1):
+            if best_move in ordered:
+                index = ordered.index(best_move)
+                if index:
+                    ordered[0], ordered[index] = ordered[index], ordered[0]
+            alpha = 0.0
+            local_best = ordered[0]
+            local_value = -1.0
+            for move in ordered:
+                if move[1] & pr.RANK_8:
+                    value = 1.0
+                else:
+                    child = pr.make_child(us, them, ep, move)
+                    if not pr.has_legal_move(*child):
+                        value = 1.0
+                    else:
+                        low, high = _child_window(alpha, 1.0, discount)
+                        opponent = _search_value(
+                            model,
+                            *child,
+                            depth - 1,
+                            low,
+                            high,
+                            memo,
+                            discount,
+                            tt,
+                        )
+                        value = _discounted_value(opponent, discount)
+                        value = min(value, math.nextafter(1.0, 0.0))
+                if value > local_value:
+                    local_value = value
+                    local_best = move
+                if value > alpha:
+                    alpha = value
+                if alpha >= 1.0:
+                    break
+            best_move = local_best
+            best_value = local_value
+            if best_value >= 1.0:
                 break
-    best_score = max(score for _, score in scored)
-    best_moves = [move for move, score in scored if score == best_score]
-    if rng is None:
-        return best_moves[0]
-    return rng.choice(best_moves)
+        return best_move
 
 
 def make_chooser(

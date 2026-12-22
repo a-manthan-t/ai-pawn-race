@@ -62,10 +62,11 @@ structure terms (clear-file promotion distance, passed-pawn distance,
 race-winner flag, defended/double-push/mobility counts, stacked and isolated
 files). The
 features feed a 32-unit tanh hidden layer whose sigmoid output is the
-probability (0 to 1) that the side to move wins. To choose a move it runs a
-negamax alpha-beta search (6 plies by default at play time, with the network
-as the leaf evaluator, promotions/captures/most advanced moves ordered first,
-and a small leaf transposition cache); terminal wins score 1.0. Values are
+probability (0 to 1) that the side to move wins. To choose a move it runs an
+iterative-deepening negamax alpha-beta search with principal-variation search
+and a transposition table (6 plies by default at play time, with the network
+as the leaf evaluator, inline capture/promotion-first move generation, and
+canonical en passant handling); terminal wins score 1.0. Values are
 discounted by `1 - win_delay_penalty` per ply (default `0.02`) so faster wins
 score higher than slower ones. `search_depth=1` reduces this to evaluating
 every legal successor position and picking the one giving the mover the
@@ -132,10 +133,10 @@ pr.play_game(
 
 ## Demo
 
-Open `game.html` for a browser replay of a 27-ply self-play game from the
-shipped v3 checkpoint using 6-ply alpha-beta search, 2-ply gap choice, and
+Open `game.html` for a browser replay of a 25-ply self-play game from the
+shipped v3 checkpoint using the optimized 6-ply search, 2-ply gap choice, and
 the win-delay penalty. Black chose gaps `BE` (White missing `b`, Black
-missing `e`), and White won by promoting on `g8` on move 14.
+missing `e`), and White won by promoting on `d8` on move 13.
 
 ## Tests
 

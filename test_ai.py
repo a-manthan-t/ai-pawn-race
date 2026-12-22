@@ -393,6 +393,7 @@ class FeatureAndModelTest(unittest.TestCase):
                 return 0.0
             if them == 0:
                 return 1.0
+            ep = ai._canonical_ep(us, them, ep)
             if depth <= 0:
                 return leaf_value(model, us, them, ep)
             best = 0.0
@@ -417,6 +418,7 @@ class FeatureAndModelTest(unittest.TestCase):
             depth: int,
         ) -> tuple[float, list[pr.Move]]:
             us, them, ep = state
+            ep = ai._canonical_ep(us, them, ep)
             best = -1.0
             best_moves: list[pr.Move] = []
             for move in pr.generate_moves(us, them, ep):
