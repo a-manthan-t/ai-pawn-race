@@ -64,7 +64,8 @@ class FeatureAndModelTest(unittest.TestCase):
         features = ai.position_features(us, them, ep)
         self.assertEqual(len(features), ai.FEATURE_DIM)
         self.assertTrue(all(math.isfinite(value) for value in features))
-        self.assertTrue(all(-1.0 <= value <= 1.0 for value in features))
+        # Unavailable clear-path/passed-pawn distances use sentinel 8/7.
+        self.assertTrue(all(-1.2 <= value <= 1.2 for value in features))
         # Aggregate counts start at 7/7 with no progress or advantage.
         self.assertEqual(features[32], 1.0)
         self.assertEqual(features[33], 1.0)
@@ -160,6 +161,22 @@ class FeatureAndModelTest(unittest.TestCase):
         ready = ai.position_features(1 << 48, 1 << 55, 0)
         self.assertAlmostEqual(ready[53], 1.0 / 7.0)
         self.assertAlmostEqual(ready[54], 0.0)
+
+    def test_race_and_structure_features(self) -> None:
+        # White b6+d2 vs Black h7: own clear-path distance 2, opp 5.
+        race = ai.position_features((1 << 41) | (1 << 11), 1 << 55, 0)
+        self.assertAlmostEqual(race[64], 2.0 / 7.0)
+        self.assertAlmostEqual(race[65], 5.0 / 7.0)
+        self.assertAlmostEqual(race[66], 3.0 / 7.0)
+        self.assertEqual(race[67], 1.0)
+        self.assertAlmostEqual(race[68], 2.0 / 7.0)
+        self.assertAlmostEqual(race[69], 5.0 / 7.0)
+        initial = ai.position_features(
+            *pr.initial_position("a", "a")
+        )
+        self.assertAlmostEqual(initial[62], 1.0)  # 7 double pushes
+        self.assertAlmostEqual(initial[63], 1.0)
+        self.assertAlmostEqual(initial[73], 0.0)  # no stacked files
 
     def test_tactical_feature_positive_cases_and_edge_files(self) -> None:
         # Black b2 pawn is promotion-ready; White h7 pawn is too.

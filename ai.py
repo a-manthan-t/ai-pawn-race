@@ -42,7 +42,7 @@ import pawnrace as pr
 
 DEFAULT_MODEL_PATH = Path(__file__).with_name("ai_model.json")
 DEFAULT_HIDDEN_DIM = 32
-FEATURE_DIM = 60
+FEATURE_DIM = 77
 DEFAULT_SEARCH_DEPTH = 6
 DEFAULT_GAP_SEARCH_DEPTH = 2
 DEFAULT_WIN_DELAY_PENALTY = 0.02
@@ -74,6 +74,18 @@ def _build_passed_masks() -> tuple[tuple[int, ...], tuple[int, ...]]:
 
 
 _PASSED_AHEAD, _PASSED_BEHIND = _build_passed_masks()
+_ABOVE_SAME_FILE: list[int] = []
+_BELOW_SAME_FILE: list[int] = []
+for _square in range(64):
+    _file = _square & 7
+    _rank = _square >> 3
+    _fmask = _FILE_MASKS[_file]
+    _ABOVE_SAME_FILE.append(
+        _fmask & pr.FULL & ~((1 << (8 * (_rank + 1))) - 1)
+    )
+    _BELOW_SAME_FILE.append(_fmask & ((1 << (8 * _rank)) - 1))
+_ABOVE_SAME_FILE_T = tuple(_ABOVE_SAME_FILE)
+_BELOW_SAME_FILE_T = tuple(_BELOW_SAME_FILE)
 
 
 def position_features(us: int, them: int, ep: int) -> Features:
@@ -85,23 +97,51 @@ def position_features(us: int, them: int, ep: int) -> Features:
     threat, en passant, and tactical indicators (capturable, hanging,
     blocked, and advanceable pawns, promotion-ready pawns, and race distance).
     """
+    occupied = us | them
     features: list[float] = []
+    own_present: list[bool] = []
+    opp_present: list[bool] = []
+    own_stacked = 0
+    opp_stacked = 0
     for file_mask in _FILE_MASKS:
         own_file = us & file_mask
         opp_file = them & file_mask
-        features.append(1.0 if own_file else 0.0)
-        features.append(1.0 if opp_file else 0.0)
-        if own_file:
+        has_own = bool(own_file)
+        has_opp = bool(opp_file)
+        own_present.append(has_own)
+        opp_present.append(has_opp)
+        if own_file & (own_file - 1):
+            own_stacked += 1
+        if opp_file & (opp_file - 1):
+            opp_stacked += 1
+        features.append(1.0 if has_own else 0.0)
+        features.append(1.0 if has_opp else 0.0)
+        if has_own:
             square = own_file.bit_length() - 1
             features.append(_OWN_PROGRESS[square] / 6.0)
         else:
             features.append(0.0)
-        if opp_file:
+        if has_opp:
             low_bit = opp_file & -opp_file
             square = low_bit.bit_length() - 1
             features.append(_OPP_PROGRESS[square] / 6.0)
         else:
             features.append(0.0)
+
+    own_isolated = sum(
+        1
+        for f, present in enumerate(own_present)
+        if present
+        and not (f > 0 and own_present[f - 1])
+        and not (f < 7 and own_present[f + 1])
+    )
+    opp_isolated = sum(
+        1
+        for f, present in enumerate(opp_present)
+        if present
+        and not (f > 0 and opp_present[f - 1])
+        and not (f < 7 and opp_present[f + 1])
+    )
 
     own_count = us.bit_count()
     opp_count = them.bit_count()
@@ -111,6 +151,10 @@ def position_features(us: int, them: int, ep: int) -> Features:
     opp_passed = 0
     own_max = 0
     opp_max = 0
+    own_race_min = 8
+    opp_race_min = 8
+    own_passed_min = 8
+    opp_passed_min = 8
 
     bits = us
     while bits:
@@ -121,8 +165,18 @@ def position_features(us: int, them: int, ep: int) -> Features:
         own_progress += progress
         if progress > own_max:
             own_max = progress
-        if not (them & _PASSED_AHEAD[square]):
+        passed = not (them & _PASSED_AHEAD[square])
+        if passed:
             own_passed += 1
+        if not (occupied & _ABOVE_SAME_FILE_T[square]):
+            rank = square >> 3
+            distance = 7 - rank
+            if rank == 1:
+                distance -= 1
+            if distance < own_race_min:
+                own_race_min = distance
+            if passed and distance < own_passed_min:
+                own_passed_min = distance
 
     bits = them
     while bits:
@@ -133,8 +187,18 @@ def position_features(us: int, them: int, ep: int) -> Features:
         opp_progress += progress
         if progress > opp_max:
             opp_max = progress
-        if not (us & _PASSED_BEHIND[square]):
+        passed = not (us & _PASSED_BEHIND[square])
+        if passed:
             opp_passed += 1
+        if not (occupied & _BELOW_SAME_FILE_T[square]):
+            rank = square >> 3
+            distance = rank
+            if rank == 6:
+                distance -= 1
+            if distance < opp_race_min:
+                opp_race_min = distance
+            if passed and distance < opp_passed_min:
+                opp_passed_min = distance
 
     own_promo = (us & pr.RANK_7).bit_count()
     opp_promo = (them & pr.RANK_2).bit_count()
@@ -156,7 +220,6 @@ def position_features(us: int, them: int, ep: int) -> Features:
         )
     )
 
-    occupied = us | them
     own_attacks = (
         ((us & ~pr.FILE_H) << 9) | ((us & ~pr.FILE_A) << 7)
     ) & pr.FULL
@@ -201,6 +264,31 @@ def position_features(us: int, them: int, ep: int) -> Features:
     )
     own_race = (own_max + (1 if own_max == 0 and own_can_double else 0)) / 6.0
     opp_race = (opp_max + (1 if opp_max == 0 and opp_can_double else 0)) / 6.0
+    own_double = (
+        us & pr.RANK_2 & ~(occupied >> 8) & ~(occupied >> 16)
+    ).bit_count()
+    opp_double = (
+        them & pr.RANK_7 & ~(occupied << 8) & ~(occupied << 16)
+        & pr.FULL
+    ).bit_count()
+    own_defended = (us & own_attacks).bit_count()
+    opp_defended = (them & opp_attacks).bit_count()
+    own_mobility = (
+        own_advanceable.bit_count()
+        + own_double
+        + own_capturable.bit_count()
+        + (1 if ep_capture else 0)
+    )
+    opp_mobility = (
+        opp_advanceable.bit_count()
+        + opp_double
+        + opp_capturable.bit_count()
+    )
+    own_wins_race = (
+        1.0
+        if own_race_min <= opp_race_min and own_race_min < 8
+        else 0.0
+    )
     features.extend(
         (
             own_capturable.bit_count() / 7.0,
@@ -218,6 +306,23 @@ def position_features(us: int, them: int, ep: int) -> Features:
             opp_race,
             own_trade.bit_count() / 7.0,
             opp_trade.bit_count() / 7.0,
+            own_defended / 7.0,
+            opp_defended / 7.0,
+            own_double / 7.0,
+            opp_double / 7.0,
+            own_race_min / 7.0,
+            opp_race_min / 7.0,
+            (opp_race_min - own_race_min) / 7.0,
+            own_wins_race,
+            own_passed_min / 7.0,
+            opp_passed_min / 7.0,
+            (opp_passed_min - own_passed_min) / 7.0,
+            own_mobility / 15.0,
+            opp_mobility / 15.0,
+            own_stacked / 8.0,
+            opp_stacked / 8.0,
+            own_isolated / 8.0,
+            opp_isolated / 8.0,
         )
     )
     return tuple(features)

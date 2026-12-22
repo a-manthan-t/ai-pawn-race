@@ -53,11 +53,14 @@ missing file followed by Black's. `ai.make_gap_chooser(model)` adapts
 ## AI (`ai.py`)
 
 `ai.py` implements a tiny AlphaZero-style value network with no third-party
-dependencies. It encodes a normalised position as 60 features: eight per-file
+dependencies. It encodes a normalised position as 77 features: eight per-file
 blocks (pawn presence and furthest progress for both sides), aggregates for
-material, progress, passed pawns, promotion threats and en passant, plus
-tactical terms such as capturable, hanging, blocked, advanceable and
-promotion-ready pawns, available en passant captures, and race distance. The
+material, progress, passed pawns, promotion threats and en passant, tactical
+terms such as capturable, hanging, blocked, advanceable and promotion-ready
+pawns, available en passant captures, and race distance, plus v3 race and
+structure terms (clear-file promotion distance, passed-pawn distance,
+race-winner flag, defended/double-push/mobility counts, stacked and isolated
+files). The
 features feed a 32-unit tanh hidden layer whose sigmoid output is the
 probability (0 to 1) that the side to move wins. To choose a move it runs a
 negamax alpha-beta search (6 plies by default at play time, with the network
@@ -90,9 +93,10 @@ default of `self_play_game`); deeper search is available by calling
 `choose_move`/`make_chooser`. The CLI exposes `--td-lambda`; periodic
 checkpoints can be written with `--checkpoint-dir` and `--checkpoint-every`.
 The shipped `ai_model.json` is a generation-700 checkpoint from an
-800-generation, 40-games-per-generation run with TD(λ)=0.9, AdamW, and
-`win_delay_penalty=0.02`; it beat the previous shipped model 84–44 at 1-ply,
-72–56 at depth 4, and 20–12 at depth 6 on a 16-opening fixed-gap sample.
+800-generation, 40-games-per-generation v3 run (77 features) with
+TD(λ)=0.9, AdamW, and `win_delay_penalty=0.02`; it beat the previous
+60-feature model 77–51 at 1-ply and 79–49 at depth 4 across all 128 fixed
+openings.
 
 ```bash
 # Quick run (default; ~25 seconds here)
@@ -107,7 +111,7 @@ python3 ai.py play B --model ai_model.json
 Training shows an in-place progress bar (in a terminal) with the generation
 count, loss, epsilon, elapsed time, and estimated time remaining; when stdout
 is redirected it prints one log line per generation instead. It writes a
-compact JSON model file (`ai_model.json` is about 40 KB, well under 1 MB). To
+compact JSON model file (`ai_model.json` is about 50 KB, well under 1 MB). To
 plug the model into `pawnrace.play_game` directly:
 
 ```python
@@ -128,11 +132,10 @@ pr.play_game(
 
 ## Demo
 
-Open `game.html` for a browser replay of a 26-ply self-play game from the
-shipped TD(λ)/win-delay checkpoint using 6-ply alpha-beta search, 2-ply gap
-choice, and the win-delay penalty. Black chose gaps `GA` (White missing `g`,
-Black missing `a`) and won by promoting on `g1` on move 13 (shorter than the
-earlier 32-ply demo).
+Open `game.html` for a browser replay of a 27-ply self-play game from the
+shipped v3 checkpoint using 6-ply alpha-beta search, 2-ply gap choice, and
+the win-delay penalty. Black chose gaps `BE` (White missing `b`, Black
+missing `e`), and White won by promoting on `g8` on move 14.
 
 ## Tests
 
