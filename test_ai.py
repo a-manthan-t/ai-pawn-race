@@ -25,8 +25,9 @@ class FeatureAndModelTest(unittest.TestCase):
         path = Path(ai.__file__).with_name("ai_model.json")
         self.assertLess(path.stat().st_size, 1_000_000)
         model = ai.ValueNetwork.load(path)
-        self.assertEqual(model.input_dim, ai.FEATURE_DIM)
-        self.assertEqual(model.hidden_dim, ai.DEFAULT_HIDDEN_DIM)
+        self.assertIsInstance(model, ai.HybridSCReLUNetwork)
+        self.assertEqual(model.input_dim, ai.HYBRID_FEATURE_DIM)
+        self.assertEqual(model.hidden_dim, 256)
         for white_gap in pr.FILES:
             for black_gap in pr.FILES:
                 prediction = ai.evaluate_position(
@@ -2320,33 +2321,32 @@ class GameplayIntegrationTest(unittest.TestCase):
         with mock.patch.object(ai, "_search_core", recording_search):
             pair = ai._choose_gaps_fast(model, search_depth=4)
         self.assertEqual(len(pair), 2)
-        # Depth 2 screens all 32 canonical pairs (64 mirrored calls);
-        # depth 4 scores only the top 10 pairs (20 mirrored calls).
-        self.assertEqual(seen_depths.get(2), 64)
-        self.assertEqual(seen_depths.get(4), 20)
+        # Depth 4 screens all 32 canonical pairs directly (64 mirrored calls).
+        self.assertEqual(seen_depths.get(4), 64)
 
-        # Two-stage halving for search_depth > 4: 32@d2 -> 10@d4 -> 4@d5.
-        seen_depths_5: dict[int, int] = {}
-        in_call_5 = False
+        # Multi-stage halving for search_depth > 4: 32@d4 -> 12@d5 -> 6@d6 -> 3@d7.
+        seen_depths_7: dict[int, int] = {}
+        in_call_7 = False
 
-        def recording_search_5(*args: object, **kwargs: object) -> float:
-            nonlocal in_call_5
-            if not in_call_5:
+        def recording_search_7(*args: object, **kwargs: object) -> float:
+            nonlocal in_call_7
+            if not in_call_7:
                 depth = int(args[5])  # type: ignore[arg-type]
-                seen_depths_5[depth] = seen_depths_5.get(depth, 0) + 1
-                in_call_5 = True
+                seen_depths_7[depth] = seen_depths_7.get(depth, 0) + 1
+                in_call_7 = True
                 try:
                     return 0.5
                 finally:
-                    in_call_5 = False
+                    in_call_7 = False
             return 0.5
 
-        with mock.patch.object(ai, "_search_core", recording_search_5):
-            pair_5 = ai._choose_gaps_fast(model, search_depth=5)
-        self.assertEqual(len(pair_5), 2)
-        self.assertEqual(seen_depths_5.get(2), 64)
-        self.assertEqual(seen_depths_5.get(4), 20)
-        self.assertEqual(seen_depths_5.get(5), 8)
+        with mock.patch.object(ai, "_search_core", recording_search_7):
+            pair_7 = ai._choose_gaps_fast(model, search_depth=7)
+        self.assertEqual(len(pair_7), 2)
+        self.assertEqual(seen_depths_7.get(4), 64)
+        self.assertEqual(seen_depths_7.get(5), 24)
+        self.assertEqual(seen_depths_7.get(6), 12)
+        self.assertEqual(seen_depths_7.get(7), 6)
 
     def test_make_chooser_works_with_pawnrace(self) -> None:
         model = ai.ValueNetwork.create(seed=13)
@@ -2377,13 +2377,13 @@ class GameplayIntegrationTest(unittest.TestCase):
             return signature.parameters[name].default
 
         self.assertIsNone(ai.DEFAULT_SEARCH_DEPTH)
-        self.assertEqual(ai.DEFAULT_GAP_SEARCH_DEPTH, 2)
+        self.assertEqual(ai.DEFAULT_GAP_SEARCH_DEPTH, 7)
         self.assertIsNone(default(ai.choose_move, "search_depth"))
         self.assertEqual(default(ai.score_gap_pair, "search_depth"), 1)
         self.assertEqual(default(ai.score_gap_pairs, "search_depth"), 1)
         self.assertEqual(default(ai.choose_gaps, "search_depth"), 1)
         self.assertEqual(
-            default(ai.make_gap_chooser, "search_depth"), 2
+            default(ai.make_gap_chooser, "search_depth"), 7
         )
         self.assertEqual(default(ai.choose_move, "win_delay_penalty"), 0.02)
         self.assertEqual(
@@ -2407,6 +2407,275 @@ class GameplayIntegrationTest(unittest.TestCase):
                 code = ai.main(["play", "W", "--model", str(missing)])
             self.assertEqual(code, 1)
             self.assertIn("ai:", err.getvalue())
+
+    def test_hybrid_screlu_roundtrip_packed_and_numba(self) -> None:
+        model = ai.HybridSCReLUNetwork.create(hidden_dim=16, seed=314)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "hybrid.json"
+            model.save(path)
+            loaded = ai.ValueNetwork.load(path)
+            # Wrong input width on v4 load.
+            bad_dim = loaded.to_dict()
+            bad_dim["input_dim"] = ai.FEATURE_DIM
+            bad_dim["hidden_weights"] = [
+                row[: ai.FEATURE_DIM] for row in bad_dim["hidden_weights"]  # type: ignore[index]
+            ]
+            bad_path = Path(directory) / "bad_dim.json"
+            bad_path.write_text(json.dumps(bad_dim), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ai.ValueNetwork.load(bad_path)
+            with self.assertRaises(ValueError):
+                ai.HybridSCReLUNetwork.load(bad_path)
+        self.assertIsInstance(loaded, ai.HybridSCReLUNetwork)
+        self.assertEqual(loaded.input_dim, ai.HYBRID_FEATURE_DIM)
+        self.assertEqual(loaded.hidden_dim, 16)
+        packed = loaded._pack_inference()
+        state = pr.initial_position("b", "d")
+        feats = ai.position_features_hybrid(*state)
+        self.assertEqual(len(feats), ai.HYBRID_FEATURE_DIM)
+        self.assertEqual(feats[96:], ai.position_features(*state))
+        self.assertAlmostEqual(
+            loaded.predict(feats),
+            loaded._predict_packed(feats, packed),
+            places=12,
+        )
+        # Reject wrong activation, missing layers/activation, bool dims, non-numeric bias.
+        for mutate in (
+            lambda d: d.__setitem__("activation", "tanh"),
+            lambda d: d.pop("activation"),
+            lambda d: d.pop("layers"),
+            lambda d: d.__setitem__("layers", 2),
+            lambda d: d.__setitem__("output_bias", "0"),
+            lambda d: d.__setitem__("hidden_dim", True),
+        ):
+            bad = loaded.to_dict()
+            mutate(bad)
+            with self.assertRaises(ValueError):
+                ai.ValueNetwork.from_dict(bad)
+        if ai.NumbaPlayBackend is not None:
+            import numpy as np
+
+            # Reject float64 weights that overflow float32.
+            overflow_model = ai.HybridSCReLUNetwork(
+                input_dim=ai.HYBRID_FEATURE_DIM,
+                hidden_dim=2,
+                hidden_weights=[
+                    [1e39] * ai.HYBRID_FEATURE_DIM,
+                    [0.0] * ai.HYBRID_FEATURE_DIM,
+                ],
+                hidden_bias=[0.0, 0.0],
+                output_weights=[1.0, 0.0],
+                output_bias=0.0,
+            )
+            with self.assertRaises(ValueError):
+                ai.NumbaPlayBackend(overflow_model, discount=0.98)
+
+            backend = ai.NumbaPlayBackend(loaded, discount=0.98)
+            self.assertTrue(backend._exact_ready_event.wait(30.0))
+            self.assertTrue(backend.exact_ready)
+            # Multi-ply incremental accumulator exactness across captures, EP, and promotion.
+            acc_us = np.empty((4, 16), dtype=np.float32)
+            acc_opp = np.empty((4, 16), dtype=np.float32)
+            ref_u = np.empty(16, dtype=np.float32)
+            ref_o = np.empty(16, dtype=np.float32)
+            scratch_f = np.empty(ai.FEATURE_DIM, dtype=np.float64)
+            scratch_a = np.empty(16, dtype=np.float32)
+            ep_pos = ((1 << 32) | (1 << 10), (1 << 33) | (1 << 50), 1 << 41)
+            ai._NB_ACC_INIT(
+                ai._NB_U64(ep_pos[0]),
+                ai._NB_U64(ep_pos[1]),
+                backend.W_hT_f32,
+                backend.b_h_f32,
+                acc_us[0],
+                acc_opp[0],
+            )
+            max_err = 0.0
+            max_pred_err = 0.0
+            for mv1 in pr.generate_moves(*ep_pos):
+                c1 = pr.make_child(*ep_pos, mv1)
+                ai._NB_ACC_UPDATE(
+                    0,
+                    ai._NB_U64(mv1[0]),
+                    ai._NB_U64(mv1[1]),
+                    ai._NB_U64(mv1[2]),
+                    backend.W_hT_f32,
+                    acc_us,
+                    acc_opp,
+                )
+                ai._NB_ACC_INIT(
+                    ai._NB_U64(c1[0]),
+                    ai._NB_U64(c1[1]),
+                    backend.W_hT_f32,
+                    backend.b_h_f32,
+                    ref_u,
+                    ref_o,
+                )
+                max_err = max(
+                    max_err,
+                    float(np.max(np.abs(acc_us[1] - ref_u))),
+                    float(np.max(np.abs(acc_opp[1] - ref_o))),
+                )
+                ai._NB_FILL_FEATURES(
+                    ai._NB_U64(c1[0]),
+                    ai._NB_U64(c1[1]),
+                    ai._NB_U64(c1[2]),
+                    scratch_f,
+                )
+                p_nb = float(
+                    ai._NB_HYBRID_SCRELU_FROM_ACC(
+                        acc_us[1],
+                        scratch_f,
+                        backend.W_hT_f32,
+                        backend.W_o_f32,
+                        backend.b_o,
+                        scratch_a,
+                    )
+                )
+                p_py = loaded.predict(ai.position_features_hybrid(*c1))
+                max_pred_err = max(max_pred_err, abs(p_nb - p_py))
+                for mv2 in pr.generate_moves(*c1)[:3]:
+                    c2 = pr.make_child(*c1, mv2)
+                    ai._NB_ACC_UPDATE(
+                        1,
+                        ai._NB_U64(mv2[0]),
+                        ai._NB_U64(mv2[1]),
+                        ai._NB_U64(mv2[2]),
+                        backend.W_hT_f32,
+                        acc_us,
+                        acc_opp,
+                    )
+                    ai._NB_ACC_INIT(
+                        ai._NB_U64(c2[0]),
+                        ai._NB_U64(c2[1]),
+                        backend.W_hT_f32,
+                        backend.b_h_f32,
+                        ref_u,
+                        ref_o,
+                    )
+                    max_err = max(
+                        max_err,
+                        float(np.max(np.abs(acc_us[2] - ref_u))),
+                        float(np.max(np.abs(acc_opp[2] - ref_o))),
+                    )
+            # Promotion move directly into _NB_ACC_UPDATE.
+            promo_pos = (1 << 48, 1 << 55, 0)
+            promo_mv = (1 << 48, 1 << 56, 0)
+            c_promo = pr.make_child(*promo_pos, promo_mv)
+            ai._NB_ACC_INIT(
+                ai._NB_U64(promo_pos[0]),
+                ai._NB_U64(promo_pos[1]),
+                backend.W_hT_f32,
+                backend.b_h_f32,
+                acc_us[0],
+                acc_opp[0],
+            )
+            ai._NB_ACC_UPDATE(
+                0,
+                ai._NB_U64(promo_mv[0]),
+                ai._NB_U64(promo_mv[1]),
+                ai._NB_U64(promo_mv[2]),
+                backend.W_hT_f32,
+                acc_us,
+                acc_opp,
+            )
+            ai._NB_ACC_INIT(
+                ai._NB_U64(c_promo[0]),
+                ai._NB_U64(c_promo[1]),
+                backend.W_hT_f32,
+                backend.b_h_f32,
+                ref_u,
+                ref_o,
+            )
+            max_err = max(
+                max_err,
+                float(np.max(np.abs(acc_us[1] - ref_u))),
+                float(np.max(np.abs(acc_opp[1] - ref_o))),
+            )
+            self.assertLess(max_err, 1e-5)
+            self.assertLess(max_pred_err, 1e-5)
+            pv = ai._search_core(
+                loaded, packed, *state, 3, 0.0, 1.0, {}, 0.98, {}, True, None,
+                use_unstoppable=False,
+            )
+            nv, _ = backend.score_position(*state, 3)
+            self.assertAlmostEqual(pv, nv, places=5)
+            # Gap search via Numba backend + time_limit fallback + bool discount rejection.
+            gaps_nb = ai._choose_gaps_fast(
+                loaded, numba_backend=backend, search_depth=2
+            )
+            gaps_py = ai._choose_gaps_fast(loaded, search_depth=2)
+            self.assertEqual(gaps_nb, gaps_py)
+            self.assertIn(gaps_nb[0], pr.FILES)
+            self.assertIn(gaps_nb[1], pr.FILES)
+            gaps_tl = ai._choose_gaps_fast(
+                loaded, numba_backend=backend, search_depth=7, time_limit=0.05
+            )
+            self.assertIn(gaps_tl[0], pr.FILES)
+            self.assertIn(gaps_tl[1], pr.FILES)
+            bad_backend = mock.Mock(model=loaded, discount=True)
+            with self.assertRaises(ValueError):
+                ai.make_gap_chooser(loaded, numba_backend=bad_backend)
+            with self.assertRaises(ValueError):
+                ai.make_gap_chooser(
+                    loaded,
+                    numba_backend=backend,
+                    win_delay_penalty=0.5,
+                )
+
+    def test_dfpn_child_eviction_and_zero_budget(self) -> None:
+        if ai.NumbaPlayBackend is None:
+            self.skipTest("Numba is not available")
+        import numpy as np
+
+        model = ai.ValueNetwork.create(hidden_dim=2, seed=315)
+        backend = ai.NumbaPlayBackend(model, discount=0.98)
+        self.assertTrue(backend._exact_ready_event.wait(30.0))
+        self.assertTrue(backend.exact_ready)
+        # node_budget=0 must return unresolved (-2) even on immediate win / 0-pawn draw.
+        df_tt = backend._ensure_dfpn_tt()
+        df_scratch = backend._ensure_dfpn_scratch()
+        ctl = np.zeros(1, dtype=np.float64)
+        for st in ((1 << 48, 1 << 55, 0), (1 << 40, 1 << 55, 0), (0, 1 << 55, 0)):
+            res, used, mc = ai._NB_DFPN_FAST_KIND(
+                ai._NB_U64(st[0]),
+                ai._NB_U64(st[1]),
+                ai._NB_U64(st[2]),
+                np.int8(0),
+                *df_tt,
+                np.int64(0),
+                np.int32(ai.EXACT_GATE_DFPN_EPS_NUM),
+                ctl,
+                *df_scratch,
+            )
+            self.assertEqual(int(res), -2)
+            self.assertEqual(int(used), 0)
+            self.assertEqual(int(mc), -1)
+        # Multi-ply winning position: evict non-root child TT entries and verify re-proof recovers move.
+        u = (1 << 24) | (1 << 29)  # a4, f4
+        t = (1 << 40) | (1 << 46)  # a6, g6
+        res1, _, mc1 = ai._NB_DFPN_FAST_KIND(
+            ai._NB_U64(u), ai._NB_U64(t), ai._NB_U64(0), np.int8(0),
+            *df_tt, np.int64(50_000), np.int32(ai.EXACT_GATE_DFPN_EPS_NUM),
+            ctl, *df_scratch,
+        )
+        self.assertEqual(int(res1), 1)
+        self.assertGreaterEqual(int(mc1), 0)
+        root_idx = int(
+            ai._NB_STATE_HASH(ai._NB_U64(u), ai._NB_U64(t), ai._NB_U64(0))
+            & ai._NB_U64(df_tt[0].shape[0] - 1)
+        )
+        saved_valid = int(df_tt[7][root_idx])
+        df_tt[7].fill(0)
+        df_tt[7][root_idx] = saved_valid
+        res2, _, mc2 = ai._NB_DFPN_FAST_KIND(
+            ai._NB_U64(u), ai._NB_U64(t), ai._NB_U64(0), np.int8(0),
+            *df_tt, np.int64(50_000), np.int32(ai.EXACT_GATE_DFPN_EPS_NUM),
+            ctl, *df_scratch,
+        )
+        self.assertEqual(int(res2), 1)
+        self.assertGreaterEqual(int(mc2), 0)
+        mv = backend._decode_move_checked(u, t, 0, int(mc2))
+        self.assertIsNotNone(mv)
 
     def test_cli_play_malformed_model_returns_1(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

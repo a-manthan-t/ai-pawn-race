@@ -62,8 +62,10 @@ tables, enabled by default); without them it falls back to the pure-Python
 search. Self-play training in `train.py` uses the same optional NumPy +
 Numba stack with a pure-Python fallback.
 
-`ai.py` implements a tiny AlphaZero-style value network with no third-party
-dependencies. It encodes a normalised position as 84 features: eight per-file
+`ai.py` implements compact AlphaZero-style value networks with no third-party
+dependencies. The shipped `version=4` model (`HybridSCReLUNetwork`,
+`180→256→1` with SCReLU activation) combines 96 binary pawn-square inputs
+(ranks 2–7 for both sides) with the 84 handcrafted v4 features: eight per-file
 blocks (pawn presence and furthest progress for both sides), aggregates for
 material, progress, passed pawns, promotion threats and en passant, tactical
 terms such as capturable, hanging, blocked, advanceable and promotion-ready
@@ -72,35 +74,39 @@ structure terms (clear-file and passed-pawn race distances, race-winner flag,
 defended/double-push/mobility counts, stacked and isolated files) and v4
 terms (own/opponent unstoppable-passer flags, best attacked-pawn progress,
 second-most-advanced pawns, opponent two-away count, clear-file race win
-flag, clean passed pawns, opponent immobile pawns). Model version 3 feeds the
-features through two 32-unit tanh hidden layers (84→32→32→1); version 2
-supports a single 32-unit hidden layer (84→32→1).
-Both output the probability (0 to 1) that the side to move wins. To choose a
-move it runs an iterative-deepening alpha-beta search with a transposition
-table (the pure-Python path also uses principal-variation search) and no
-artificial depth cap at play time: iterative deepening keeps increasing depth
-until the per-move time limit expires or the sound `remaining_play_bound`
-(sum of pawn distances to promotion) is reached, at which point the game is
-exhaustively solved. With the Numba backend, from about ply 8 the
-`make_chooser` exact-gate also attempts a bounded (20k-node, persistent-TT)
-exact win/draw/loss proof; when the side to move is proven winning it plays the
-solver's winning move, otherwise it falls back to search (the exact gate is
-enabled by default, controllable via `make_chooser(..., exact_gate=True)`,
-and is Numba-only). Search uses the network as the leaf evaluator, inline
-capture/promotion-first move generation, canonical en passant handling,
-immediate-win detection, and geometric unstoppable-passer features; terminal
-wins score 1.0 and no-legal-move draws score 0.5 (only immediate promotion is
-treated as a proven unstoppable win). Values are discounted by
-`1 - win_delay_penalty` per ply (default
+flag, clean passed pawns, opponent immobile pawns). Model `version=3` feeds
+the 84 v4 features through two 32-unit tanh hidden layers (84→32→32→1);
+`version=2` supports a single 32-unit tanh hidden layer (84→32→1). All output
+the probability (0 to 1) that the side to move wins.
+
+To choose a move, `ai.py` runs iterative-deepening alpha-beta search with
+principal-variation search (PVS), aspiration windows (`delta=0.06` from depth
+3), a 2-tier depth-independent transposition table (`1<<19` slots:
+depth-preferred + always-replace with `stored_depth >= depth`), a separate
+`1<<20`-entry leaf cache, a history heuristic with gravity/malus, and (for
+`version=4` models) a 2-perspective incremental NNUE accumulator. Play-time
+search has no artificial depth cap: iterative deepening runs until the
+per-move time limit expires or the sound `remaining_play_bound` (sum of pawn
+distances to promotion) is reached. With the Numba backend, from about ply 5
+(`EXACT_GATE_MIN_PLY = 5`) the `make_chooser` exact gate attempts a bounded
+(`500,000`-node, time-capped at `min(0.25s, 0.20 * time_limit)`) exact W/L/D
+proof using a cached iterative solver with a lean dual-kind DF-PN fallback; on
+a proven win it plays the winning move, and on a proven draw it swaps away if
+the search move would hand the opponent a proven win. Search uses canonical
+en passant handling, immediate-win detection, and a draw-rule-sound multi-ply
+unstoppable-passer proof; terminal wins score 1.0 and no-legal-move draws
+score 0.5. Values are discounted by `1 - win_delay_penalty` per ply (default
 `0.02`) so faster wins score higher than slower ones. `search_depth=1`
 reduces this to evaluating every legal successor position and picking the one
 giving the mover the highest win probability. When playing Black it also
 chooses the starting position from Black's perspective (`1 - P(White wins)`):
 `choose_gaps` evaluates all 64 White-gap/Black-gap combinations (with 1-ply
 network evaluation by default, used for training), while gameplay gap
-selection (`make_gap_chooser`, `DEFAULT_GAP_SEARCH_DEPTH = 2`) evaluates the
-32 canonical gap pairs with horizontal-mirror averaging and a shared
-transposition table.
+selection (`make_gap_chooser` and `_GameChooser.choose_gaps`,
+`DEFAULT_GAP_SEARCH_DEPTH = 7`) uses Numba-accelerated iterative deepening
+sharing the game's transposition table, mirror averaging over the 32
+canonical gap pairs, and `32@d4 → 12@d5 → 6@d6 → 3@target` successive
+halving.
 
 `make_chooser` keeps one transposition table, move-hint table and leaf memo
 across every move of a game (bounded at 250,000 dict entries each in pure
@@ -123,10 +129,10 @@ python3 ai.py play W --model ai_model.json --no-numba
 
 `run.py` is a small referee for two engine processes: it mediates the gap
 line, validates moves, and enforces a response timeout (5 seconds by
-default). The first cold Numba run compiles and caches the search kernels in
-the background (~5s once; cached search kernels load in ~0.1–0.3s); the
-uncached recursive exact-gate kernel compiles separately in the background
-(~3s once per process) and the exact gate stays disabled until it is ready.
+default). The first cold Numba run compiles and caches both the search and
+iterative exact/DF-PN kernels in the background; subsequent warm starts load
+the cached search kernels in ~0.1s and the cached exact/DF-PN kernels in
+~0.01s.
 While a cold compile is in flight, the first move falls back to pure Python
 within the normal 3s budget and pondering waits so compilation is not
 starved. `run.py` allows a longer startup timeout for Black's gap line and
@@ -167,33 +173,29 @@ for patched/in-process runs. The training CLI in `train.py` (the training
 entry point moved here from `ai.py train`) also exposes `--td-lambda`,
 `--epsilon-start`/`--epsilon-end`, and periodic checkpoints via
 `--checkpoint-dir` and `--checkpoint-every`.
-The shipped `ai_model.json` is a compact `version=2` one-hidden-layer
-network (84→32→1, about 54 KB) using the v4 feature set. It was warm-started
-from the previous shipped 77-feature depth-3 lineage weights mapped into the
-84-feature layout (unchanged columns copied; replacement/appended columns
-zeroed), fine-tuned for 1,500 generations, continued for 2,000 more, then
-3,000 more with softmax exploration (temperature 0.10→0.015), EMA decay
-0.995, a 100,000-position replay buffer, cosine learning rate 0.001→0.0002,
-TD(λ)=0.9, AdamW, round-robin gap scheduling, and `win_delay_penalty=0.0`.
-At evaluation settings (6-ply search, `win_delay_penalty=0.02`, exact
-endgame solving, balanced 128-game matches covering all 64 gap pairs with
-both colours) it beat the exact previous 77-feature checkpoint 74–54
-(57.8%), the 2,000-generation continuation beat the prior 84-feature model
-77–51 (60.2%, 95% CI [51.5, 68.2]), and the final 3,000-generation
-continuation beat that model 70–58 (54.7%); a 256-game confirmation with
-seeded 2-ply opening perturbations was 129–127 (50.4%, 95% CI [44.3, 56.5])
-and the newer model was kept. Model files accept schema `version=3` (two
-hidden layers) and `version=2` (one hidden layer), both with the current
-84-feature input; other versions or widths are rejected on load.
+The shipped `ai_model.json` is a `version=4` hybrid NNUE+v4 SCReLU network
+(`180→256→1`, about 474 KB) trained from scratch under the no-legal-move=draw
+rule for **10,000 generations equivalent (400,000 games: `290,816` depth-3 +
+`109,184` depth-4)** with `research-findings/round2/tier4_train/`. Training
+used exact horizontal mirror augmentation, a rolling replay buffer (~2.14M
+positions), `3×` loss weighting on plies 0–8, blended outcome+search targets
+on plies 0–10, decoupled AdamW (`wd=1e-3`), cosine learning-rate schedules,
+and EMA (`0.999`). In balanced matches against the archived `c5` `version=2`
+model (`research-findings/ablations/c5_features_v4/model.json`) it scored
+**97–1–30 (76.2%)** at `d6` canonical, **177–7–72 (70.5%)** at `d6`
+perturbed (256g), **173–3–80 (68.2%)** at `d7` perturbed (256g),
+**99–0–29 (77.3%)** at `d8` canonical, and **351–13–148 (69.8%)** pooled
+across 512 perturbed `d8` games. In live `0.10s/move` matches (both sides
+using the upgraded search engine) it scored **37–3–24 (60.2%)** with
+`exact_gate=True` and **42–0–22 (65.6%)** with `exact_gate=False`. Model
+files accept schema `version=4` (`180`-input hybrid SCReLU), `version=3`
+(`84`-input two hidden layers), and `version=2` (`84`-input one hidden
+layer); other versions or widths are rejected on load.
 
-Training lineage of the shipped model: the original 77-feature lineage had
-2,000 base generations plus 1,500 `c_replay_long` generations (3,500 total);
-after switching to the 84-feature v4 set it was trained for 1,500
-(`c3_features_v4`) + 2,000 (`c4_features_v4`) + 3,000 (`c5_features_v4`)
-generations. That is **6,500 generations of v4-feature training** on top of
-the 3,500-generation 77-feature lineage — **10,000 generations total** in the
-shipped model's lineage. (The non-promoted `c2_replay_long` run is not part
-of this lineage.)
+(Historical note: the previous shipped `c5_features_v4` `version=2` model
+remains archived at `research-findings/ablations/c5_features_v4/model.json`;
+its original trainer `research-findings/scale_2k/train_1layer.py` predates
+the no-legal-move=draw rule and is kept for historical reproducibility only.)
 
 ```bash
 # Optional training venv (required for NumPy/Numba acceleration)
@@ -241,11 +243,12 @@ with ai.make_chooser(model) as chooser:  # 3s limit + background pondering
 
 ## Demo
 
-Open `game.html` for a browser replay of a 29-ply self-play game from the
-shipped v4-feature checkpoint using Numba-accelerated search (3s/move,
-remaining-bound cap, exact proof gate), 2-ply gap choice, and the win-delay
-penalty. Black chose gaps `DA` (White missing `d`, Black missing `a`), and
-White won by promoting on `d8` on ply 29.
+Open `game.html` for a browser replay of a 30-ply self-play game from the
+shipped `version=4` `180→256→1` hybrid NNUE+v4 SCReLU model using
+Numba-accelerated search (3s/move, 2-tier TT, PVS, history, incremental
+accumulator, ply-5 exact W/L/D + DF-PN gate), 7-ply gap choice, and the
+win-delay penalty. Black chose gaps `AG` (White missing `a`, Black missing
+`g`), and Black won by promoting on `e1` on ply 30.
 
 ## Tests
 

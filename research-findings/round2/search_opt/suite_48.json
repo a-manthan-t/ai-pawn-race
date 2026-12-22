@@ -1,0 +1,422 @@
+[
+  {
+    "us": 65024,
+    "them": 71494644084506624,
+    "ep": 0,
+    "bucket": "opening",
+    "ply": 0,
+    "gaps": "aa"
+  },
+  {
+    "us": 65024,
+    "them": 70650219154374656,
+    "ep": 0,
+    "bucket": "opening",
+    "ply": 0,
+    "gaps": "ac"
+  },
+  {
+    "us": 65024,
+    "them": 62768919806476288,
+    "ep": 0,
+    "bucket": "opening",
+    "ply": 0,
+    "gaps": "af"
+  },
+  {
+    "us": 64768,
+    "them": 71494644084506624,
+    "ep": 0,
+    "bucket": "opening",
+    "ply": 0,
+    "gaps": "ba"
+  },
+  {
+    "us": 64768,
+    "them": 70650219154374656,
+    "ep": 0,
+    "bucket": "opening",
+    "ply": 0,
+    "gaps": "bc"
+  },
+  {
+    "us": 64768,
+    "them": 62768919806476288,
+    "ep": 0,
+    "bucket": "opening",
+    "ply": 0,
+    "gaps": "bf"
+  },
+  {
+    "us": 64256,
+    "them": 71494644084506624,
+    "ep": 0,
+    "bucket": "opening",
+    "ply": 0,
+    "gaps": "ca"
+  },
+  {
+    "us": 64256,
+    "them": 70650219154374656,
+    "ep": 0,
+    "bucket": "opening",
+    "ply": 0,
+    "gaps": "cc"
+  },
+  {
+    "us": 64256,
+    "them": 62768919806476288,
+    "ep": 0,
+    "bucket": "opening",
+    "ply": 0,
+    "gaps": "cf"
+  },
+  {
+    "us": 63232,
+    "them": 71494644084506624,
+    "ep": 0,
+    "bucket": "opening",
+    "ply": 0,
+    "gaps": "da"
+  },
+  {
+    "us": 63232,
+    "them": 70650219154374656,
+    "ep": 0,
+    "bucket": "opening",
+    "ply": 0,
+    "gaps": "dc"
+  },
+  {
+    "us": 63232,
+    "them": 62768919806476288,
+    "ep": 0,
+    "bucket": "opening",
+    "ply": 0,
+    "gaps": "df"
+  },
+  {
+    "us": 1141420544,
+    "them": 61959679281987584,
+    "ep": 0,
+    "bucket": "early_mid",
+    "ply": 6,
+    "pawns": 14,
+    "gaps": "aa"
+  },
+  {
+    "us": 2885701888,
+    "them": 23653381365039104,
+    "ep": 0,
+    "bucket": "early_mid",
+    "ply": 9,
+    "pawns": 14,
+    "gaps": "ab"
+  },
+  {
+    "us": 17314271232,
+    "them": 3237168927473664,
+    "ep": 17592186044416,
+    "bucket": "early_mid",
+    "ply": 10,
+    "pawns": 13,
+    "gaps": "ac"
+  },
+  {
+    "us": 680674304,
+    "them": 58551334969802752,
+    "ep": 0,
+    "bucket": "early_mid",
+    "ply": 10,
+    "pawns": 14,
+    "gaps": "ad"
+  },
+  {
+    "us": 1879606784,
+    "them": 65302216105263104,
+    "ep": 0,
+    "bucket": "early_mid",
+    "ply": 8,
+    "pawns": 14,
+    "gaps": "ae"
+  },
+  {
+    "us": 385910784,
+    "them": 21972642521153536,
+    "ep": 0,
+    "bucket": "early_mid",
+    "ply": 11,
+    "pawns": 13,
+    "gaps": "af"
+  },
+  {
+    "us": 140737556548352,
+    "them": 11261283991027712,
+    "ep": 0,
+    "bucket": "early_mid",
+    "ply": 11,
+    "pawns": 12,
+    "gaps": "ag"
+  },
+  {
+    "us": 550360991744,
+    "them": 22519295216975872,
+    "ep": 8796093022208,
+    "bucket": "early_mid",
+    "ply": 12,
+    "pawns": 14,
+    "gaps": "ah"
+  },
+  {
+    "us": 637587456,
+    "them": 54329274710097920,
+    "ep": 17592186044416,
+    "bucket": "early_mid",
+    "ply": 11,
+    "pawns": 12,
+    "gaps": "ba"
+  },
+  {
+    "us": 554748928,
+    "them": 54359975136329728,
+    "ep": 0,
+    "bucket": "early_mid",
+    "ply": 7,
+    "pawns": 14,
+    "gaps": "bb"
+  },
+  {
+    "us": 285615347968,
+    "them": 36310512513843200,
+    "ep": 8796093022208,
+    "bucket": "early_mid",
+    "ply": 10,
+    "pawns": 12,
+    "gaps": "bc"
+  },
+  {
+    "us": 105226704128,
+    "them": 55450571519295488,
+    "ep": 0,
+    "bucket": "early_mid",
+    "ply": 12,
+    "pawns": 12,
+    "gaps": "bd"
+  },
+  {
+    "us": 35634840064,
+    "them": 5805421965082624,
+    "ep": 0,
+    "bucket": "midgame",
+    "ply": 14,
+    "pawns": 12,
+    "gaps": "aa"
+  },
+  {
+    "us": 11279008768,
+    "them": 18314170047922176,
+    "ep": 0,
+    "bucket": "midgame",
+    "ply": 14,
+    "pawns": 13,
+    "gaps": "ab"
+  },
+  {
+    "us": 155290079232,
+    "them": 59672695096213760,
+    "ep": 0,
+    "bucket": "midgame",
+    "ply": 14,
+    "pawns": 13,
+    "gaps": "ad"
+  },
+  {
+    "us": 4433483235328,
+    "them": 41667367524237312,
+    "ep": 0,
+    "bucket": "midgame",
+    "ply": 18,
+    "pawns": 13,
+    "gaps": "af"
+  },
+  {
+    "us": 1140856832,
+    "them": 18015158718824448,
+    "ep": 0,
+    "bucket": "midgame",
+    "ply": 19,
+    "pawns": 10,
+    "gaps": "ah"
+  },
+  {
+    "us": 137439265024,
+    "them": 58546820926668800,
+    "ep": 0,
+    "bucket": "midgame",
+    "ply": 14,
+    "pawns": 11,
+    "gaps": "ba"
+  },
+  {
+    "us": 274894693376,
+    "them": 18014987054219264,
+    "ep": 0,
+    "bucket": "midgame",
+    "ply": 17,
+    "pawns": 9,
+    "gaps": "bb"
+  },
+  {
+    "us": 42966503424,
+    "them": 299207822934016,
+    "ep": 0,
+    "bucket": "midgame",
+    "ply": 16,
+    "pawns": 11,
+    "gaps": "bc"
+  },
+  {
+    "us": 671121664,
+    "them": 58546830622851072,
+    "ep": 0,
+    "bucket": "midgame",
+    "ply": 15,
+    "pawns": 10,
+    "gaps": "be"
+  },
+  {
+    "us": 17469801472,
+    "them": 2533618396168192,
+    "ep": 0,
+    "bucket": "midgame",
+    "ply": 17,
+    "pawns": 11,
+    "gaps": "bf"
+  },
+  {
+    "us": 344201920512,
+    "them": 51791412894630400,
+    "ep": 0,
+    "bucket": "midgame",
+    "ply": 16,
+    "pawns": 12,
+    "gaps": "bg"
+  },
+  {
+    "us": 2853191680,
+    "them": 22800194668069120,
+    "ep": 0,
+    "bucket": "midgame",
+    "ply": 14,
+    "pawns": 13,
+    "gaps": "cc"
+  },
+  {
+    "us": 23622336512,
+    "them": 286491636924416,
+    "ep": 0,
+    "bucket": "endgame",
+    "ply": 24,
+    "pawns": 10,
+    "gaps": "bb"
+  },
+  {
+    "us": 70371025945600,
+    "them": 18014982677463040,
+    "ep": 0,
+    "bucket": "endgame",
+    "ply": 24,
+    "pawns": 11,
+    "gaps": "bf"
+  },
+  {
+    "us": 2969567232,
+    "them": 5089536247808,
+    "ep": 0,
+    "bucket": "endgame",
+    "ply": 24,
+    "pawns": 9,
+    "gaps": "cb"
+  },
+  {
+    "us": 553779200,
+    "them": 18558587764736,
+    "ep": 70368744177664,
+    "bucket": "endgame",
+    "ply": 24,
+    "pawns": 10,
+    "gaps": "ce"
+  },
+  {
+    "us": 70371059434496,
+    "them": 18014982641819648,
+    "ep": 0,
+    "bucket": "endgame",
+    "ply": 26,
+    "pawns": 10,
+    "gaps": "bf"
+  },
+  {
+    "us": 139754274816,
+    "them": 18184908324864,
+    "ep": 0,
+    "bucket": "endgame",
+    "ply": 24,
+    "pawns": 11,
+    "gaps": "cc"
+  },
+  {
+    "us": 36523999232,
+    "them": 37937714561536,
+    "ep": 0,
+    "bucket": "endgame",
+    "ply": 24,
+    "pawns": 9,
+    "gaps": "cf"
+  },
+  {
+    "us": 277348352,
+    "them": 105553116266752,
+    "ep": 0,
+    "bucket": "endgame",
+    "ply": 25,
+    "pawns": 6,
+    "gaps": "dc"
+  },
+  {
+    "us": 67108864,
+    "them": 21993051258880,
+    "ep": 0,
+    "bucket": "endgame",
+    "ply": 28,
+    "pawns": 7,
+    "gaps": "aa"
+  },
+  {
+    "us": 11442061312,
+    "them": 72052371361792,
+    "ep": 0,
+    "bucket": "endgame",
+    "ply": 24,
+    "pawns": 10,
+    "gaps": "cc"
+  },
+  {
+    "us": 7012876288,
+    "them": 6055903889408,
+    "ep": 0,
+    "bucket": "endgame",
+    "ply": 25,
+    "pawns": 9,
+    "gaps": "cf"
+  },
+  {
+    "us": 1778384896,
+    "them": 6219112644864,
+    "ep": 0,
+    "bucket": "endgame",
+    "ply": 24,
+    "pawns": 10,
+    "gaps": "ch"
+  }
+]

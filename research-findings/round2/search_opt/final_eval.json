@@ -1,0 +1,112 @@
+{
+  "timed": {
+    "0.1": {
+      "baseline": {
+        "mean_depth": 31.416666666666668,
+        "med_depth": 34,
+        "min_depth": 6,
+        "max_depth": 61,
+        "mean_nodes": 93168.54166666667,
+        "mnps": 2.31770699548507,
+        "mean_ebf": 2.883977314715937
+      },
+      "pure_opt": {
+        "mean_depth": 31.791666666666668,
+        "med_depth": 34,
+        "min_depth": 8,
+        "max_depth": 61,
+        "mean_nodes": 92754.79166666667,
+        "mnps": 2.3107003971429556,
+        "mean_ebf": 2.256427626304214
+      },
+      "opt_unstop": {
+        "mean_depth": 32.25,
+        "med_depth": 34,
+        "min_depth": 8,
+        "max_depth": 61,
+        "mean_nodes": 101958.29166666667,
+        "mnps": 2.5495059216286498,
+        "mean_ebf": 2.1585993556296894
+      },
+      "full_combo": {
+        "mean_depth": 32.375,
+        "med_depth": 34,
+        "min_depth": 8,
+        "max_depth": 61,
+        "mean_nodes": 112571.79166666667,
+        "mnps": 2.8293763311275733,
+        "mean_ebf": 2.1692432736893275
+      }
+    },
+    "0.25": {
+      "baseline": {
+        "mean_depth": 31.875,
+        "med_depth": 34,
+        "min_depth": 7,
+        "max_depth": 61,
+        "mean_nodes": 210575.83333333334,
+        "mnps": 2.1853317228146185,
+        "mean_ebf": 2.684888751404984
+      },
+      "pure_opt": {
+        "mean_depth": 32.541666666666664,
+        "med_depth": 34,
+        "min_depth": 9,
+        "max_depth": 61,
+        "mean_nodes": 223565.375,
+        "mnps": 2.3261462070369907,
+        "mean_ebf": 2.104682411579692
+      },
+      "opt_unstop": {
+        "mean_depth": 34.0,
+        "med_depth": 38,
+        "min_depth": 9,
+        "max_depth": 61,
+        "mean_nodes": 234354.25,
+        "mnps": 2.4021937714034496,
+        "mean_ebf": 2.054968293032217
+      },
+      "full_combo": {
+        "mean_depth": 34.416666666666664,
+        "med_depth": 38,
+        "min_depth": 9,
+        "max_depth": 61,
+        "mean_nodes": 279964.9166666667,
+        "mnps": 2.9188095686852344,
+        "mean_ebf": 2.031413469055189
+      }
+    }
+  },
+  "h2h": {
+    "pure_opt_vs_base_0.05s": {
+      "wins": 26,
+      "draws": 1,
+      "losses": 37,
+      "games": 64,
+      "score_pct": 41.40625,
+      "ci95_low": 30.161916286511175,
+      "ci95_high": 53.623809741177666,
+      "elo": -60.31415751636439,
+      "cand_mean_depth": 27.220204313280362,
+      "base_mean_depth": 27.55530474040632,
+      "cand_nodes": 77693710,
+      "base_nodes": 76226042,
+      "elapsed_s": 48.305769708007574
+    },
+    "full_combo_vs_base_0.05s": {
+      "wins": 39,
+      "draws": 1,
+      "losses": 24,
+      "games": 64,
+      "score_pct": 61.71875,
+      "ci95_low": 49.46966418074307,
+      "ci95_high": 72.64070941786306,
+      "elo": 82.97240450477112,
+      "cand_mean_depth": 29.779755283648498,
+      "base_mean_depth": 28.05829596412556,
+      "cand_nodes": 74652356,
+      "base_nodes": 77414837,
+      "elapsed_s": 45.56992583302781
+    }
+  }
+}

@@ -44,8 +44,10 @@ import pawnrace as pr
 DEFAULT_MODEL_PATH = Path(__file__).with_name("ai_model.json")
 DEFAULT_HIDDEN_DIM = 32
 FEATURE_DIM = 84
+NNUE_FEATURE_DIM = 96
+HYBRID_FEATURE_DIM = NNUE_FEATURE_DIM + FEATURE_DIM
 DEFAULT_SEARCH_DEPTH: int | None = None
-DEFAULT_GAP_SEARCH_DEPTH = 2
+DEFAULT_GAP_SEARCH_DEPTH = 7
 DEFAULT_WIN_DELAY_PENALTY = 0.02
 DEFAULT_MOVE_TIME_LIMIT = 3.0
 DEFAULT_PONDER_MAX_DEPTH: int | None = None
@@ -113,6 +115,7 @@ _INV_42 = 1.0 / 42.0
 _NEXTAFTER_1 = math.nextafter(1.0, 0.0)
 MODEL_VERSION = 3
 ONE_LAYER_MODEL_VERSION = 2
+HYBRID_MODEL_VERSION = 4
 MAX_DIMENSION = 1024
 
 
@@ -370,6 +373,30 @@ def position_features(us: int, them: int, ep: int) -> Features:
     features[82] = opp_immobile * inv_7
     features[83] = opp_best_attacked * inv_6
     return tuple(features)
+
+
+def position_features_hybrid(us: int, them: int, ep: int) -> Features:
+    """Encode a position as 96 binary pawn-square bits plus the 84 v4 features."""
+    nnue = [0.0] * NNUE_FEATURE_DIM
+    bits = (us >> 8) & 0xFFFFFFFFFFFF
+    while bits:
+        lsb = bits & -bits
+        bits ^= lsb
+        nnue[lsb.bit_length() - 1] = 1.0
+    bits = (them >> 8) & 0xFFFFFFFFFFFF
+    while bits:
+        lsb = bits & -bits
+        bits ^= lsb
+        nnue[48 + lsb.bit_length() - 1] = 1.0
+    return tuple(nnue) + position_features(us, them, ep)
+
+
+def _position_features_for(
+    model: Model, us: int, them: int, ep: int
+) -> Features:
+    if isinstance(model, HybridSCReLUNetwork):
+        return position_features_hybrid(us, them, ep)
+    return position_features(us, them, ep)
 
 
 def _sigmoid(logit: float) -> float:
@@ -640,10 +667,11 @@ class ValueNetwork:
     @classmethod
     def from_dict(
         cls, data: object
-    ) -> ValueNetwork | OneLayerValueNetwork:
+    ) -> ValueNetwork | OneLayerValueNetwork | HybridSCReLUNetwork:
         """Build a network from the dictionary produced by :meth:`to_dict`.
 
-        Version-2 dictionaries are dispatched to :class:`OneLayerValueNetwork`.
+        Version-2 dictionaries are dispatched to :class:`OneLayerValueNetwork`
+        and version-4 dictionaries to :class:`HybridSCReLUNetwork`.
 
         Raises:
             ValueError: If required fields are missing or malformed.
@@ -658,6 +686,10 @@ class ValueNetwork:
             if cls is not ValueNetwork:
                 raise ValueError("unsupported model version")
             return OneLayerValueNetwork.from_dict(data)
+        if version == HYBRID_MODEL_VERSION:
+            if cls is not ValueNetwork:
+                raise ValueError("unsupported model version")
+            return HybridSCReLUNetwork.from_dict(data)
         if version != MODEL_VERSION:
             raise ValueError("unsupported model version")
         try:
@@ -714,24 +746,29 @@ class ValueNetwork:
     @classmethod
     def load(
         cls, path: str | Path
-    ) -> ValueNetwork | OneLayerValueNetwork:
+    ) -> ValueNetwork | OneLayerValueNetwork | HybridSCReLUNetwork:
         """Load a network previously written by :meth:`save`.
 
-        Version-2 and version-3 files are both accepted.
+        Version-2, version-3, and version-4 files are accepted.
 
         Raises:
             ValueError: If the JSON is malformed or the feature width does
-                not match :data:`FEATURE_DIM`.
+                not match the model version.
             OSError: If the file cannot be read.
         """
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("model file must contain a JSON object")
         model = cls.from_dict(data)
-        if model.input_dim != FEATURE_DIM:
+        expected_dim = (
+            HYBRID_FEATURE_DIM
+            if isinstance(model, HybridSCReLUNetwork)
+            else FEATURE_DIM
+        )
+        if model.input_dim != expected_dim:
             raise ValueError(
                 f"model expects {model.input_dim} features, "
-                f"expected {FEATURE_DIM}"
+                f"expected {expected_dim}"
             )
         return model
 
@@ -786,6 +823,13 @@ class OneLayerValueNetwork:
         )
 
     def _validate(self) -> None:
+        if (
+            isinstance(self.input_dim, bool)
+            or not isinstance(self.input_dim, int)
+            or isinstance(self.hidden_dim, bool)
+            or not isinstance(self.hidden_dim, int)
+        ):
+            raise ValueError("input_dim and hidden_dim must be integers")
         if self.input_dim <= 0 or self.hidden_dim <= 0:
             raise ValueError("input_dim and hidden_dim must be positive")
         if (
@@ -803,19 +847,14 @@ class OneLayerValueNetwork:
             raise ValueError("hidden_bias has the wrong length")
         if len(self.output_weights) != self.hidden_dim:
             raise ValueError("output_weights has the wrong length")
-        if any(
-            not math.isfinite(weight)
-            for row in self.hidden_weights
-            for weight in row
-        ) or any(
-            not math.isfinite(value)
-            for value in (
-                *self.hidden_bias,
-                *self.output_weights,
-                self.output_bias,
-            )
-        ):
-            raise ValueError("model weights must be finite")
+        for row in self.hidden_weights:
+            for weight in row:
+                _as_float(weight, "hidden_weights")
+        for value in self.hidden_bias:
+            _as_float(value, "hidden_bias")
+        for value in self.output_weights:
+            _as_float(value, "output_weights")
+        _as_float(self.output_bias, "output_bias")
 
     def _pack_inference(
         self,
@@ -964,7 +1003,242 @@ class OneLayerValueNetwork:
         return model
 
 
-Model = ValueNetwork | OneLayerValueNetwork
+@dataclass
+class HybridSCReLUNetwork:
+    """One-hidden-layer SCReLU network on 96 pawn-square + 84 v4 features."""
+
+    input_dim: int
+    hidden_dim: int
+    hidden_weights: list[list[float]]
+    hidden_bias: list[float]
+    output_weights: list[float]
+    output_bias: float
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        input_dim: int = HYBRID_FEATURE_DIM,
+        hidden_dim: int = 128,
+        seed: int | None = None,
+    ) -> HybridSCReLUNetwork:
+        """Create a randomly initialised hybrid SCReLU network."""
+        input_dim = _as_int(input_dim, "input_dim")
+        hidden_dim = _as_int(hidden_dim, "hidden_dim")
+        if input_dim <= 0 or hidden_dim <= 0:
+            raise ValueError("input_dim and hidden_dim must be positive")
+        if input_dim > MAX_DIMENSION or hidden_dim > MAX_DIMENSION:
+            raise ValueError(
+                f"input_dim and hidden_dim must be <= {MAX_DIMENSION}"
+            )
+        rng = random.Random(seed)
+        hidden_limit = math.sqrt(2.0 / input_dim)
+        output_limit = math.sqrt(1.0 / hidden_dim)
+        return cls(
+            input_dim=input_dim,
+            hidden_dim=hidden_dim,
+            hidden_weights=[
+                [rng.gauss(0.0, hidden_limit) for _ in range(input_dim)]
+                for _ in range(hidden_dim)
+            ],
+            hidden_bias=[0.25] * hidden_dim,
+            output_weights=[
+                rng.gauss(0.0, output_limit) for _ in range(hidden_dim)
+            ],
+            output_bias=0.0,
+        )
+
+    def _validate(self) -> None:
+        if (
+            isinstance(self.input_dim, bool)
+            or not isinstance(self.input_dim, int)
+            or isinstance(self.hidden_dim, bool)
+            or not isinstance(self.hidden_dim, int)
+        ):
+            raise ValueError("input_dim and hidden_dim must be integers")
+        if self.input_dim <= 0 or self.hidden_dim <= 0:
+            raise ValueError("input_dim and hidden_dim must be positive")
+        if (
+            self.input_dim > MAX_DIMENSION
+            or self.hidden_dim > MAX_DIMENSION
+        ):
+            raise ValueError(
+                f"input_dim and hidden_dim must be <= {MAX_DIMENSION}"
+            )
+        if len(self.hidden_weights) != self.hidden_dim:
+            raise ValueError("hidden_weights has the wrong number of rows")
+        if any(len(row) != self.input_dim for row in self.hidden_weights):
+            raise ValueError("hidden_weights has the wrong row width")
+        if len(self.hidden_bias) != self.hidden_dim:
+            raise ValueError("hidden_bias has the wrong length")
+        if len(self.output_weights) != self.hidden_dim:
+            raise ValueError("output_weights has the wrong length")
+        for row in self.hidden_weights:
+            for weight in row:
+                _as_float(weight, "hidden_weights")
+        for value in self.hidden_bias:
+            _as_float(value, "hidden_bias")
+        for value in self.output_weights:
+            _as_float(value, "output_weights")
+        _as_float(self.output_bias, "output_bias")
+
+    def _pack_inference(
+        self,
+    ) -> tuple[tuple[tuple[tuple[float, ...], float, float], ...], float]:
+        layer1 = tuple(
+            (tuple(row), bias, out_w)
+            for row, bias, out_w in zip(
+                self.hidden_weights,
+                self.hidden_bias,
+                self.output_weights,
+                strict=True,
+            )
+        )
+        return layer1, self.output_bias
+
+    def _predict_packed(
+        self,
+        features: tuple[float, ...],
+        packed: tuple[
+            tuple[tuple[tuple[float, ...], float, float], ...], float
+        ],
+    ) -> float:
+        layer1, output_bias = packed
+        sumprod = math.sumprod
+        logit = output_bias
+        for row, bias, out_w in layer1:
+            x = bias + sumprod(row, features)
+            if x > 0.0:
+                logit += out_w if x >= 1.0 else out_w * (x * x)
+        if logit >= 0.0:
+            return 1.0 / (1.0 + math.exp(-logit))
+        exp_val = math.exp(logit)
+        return exp_val / (1.0 + exp_val)
+
+    def forward(
+        self, features: Sequence[float]
+    ) -> tuple[list[float], float]:
+        """Return hidden SCReLU activations and the output logit."""
+        hidden: list[float] = []
+        for row, bias in zip(
+            self.hidden_weights, self.hidden_bias, strict=True
+        ):
+            x = bias + math.sumprod(row, features)
+            if x <= 0.0:
+                hidden.append(0.0)
+            elif x >= 1.0:
+                hidden.append(1.0)
+            else:
+                hidden.append(x * x)
+        logit = self.output_bias + math.sumprod(self.output_weights, hidden)
+        return hidden, logit
+
+    _forward = forward
+
+    def predict(self, features: Sequence[float]) -> float:
+        """Return the estimated win probability for the side to move."""
+        if len(features) != self.input_dim:
+            raise ValueError(
+                f"expected {self.input_dim} features, got {len(features)}"
+            )
+        _, logit = self.forward(features)
+        return sigmoid(logit)
+
+    def to_dict(self) -> dict[str, object]:
+        """Return a JSON-serialisable copy of the network weights."""
+        return {
+            "version": HYBRID_MODEL_VERSION,
+            "layers": 1,
+            "activation": "screlu",
+            "input_dim": self.input_dim,
+            "hidden_dim": self.hidden_dim,
+            "hidden_weights": [row[:] for row in self.hidden_weights],
+            "hidden_bias": list(self.hidden_bias),
+            "output_weights": list(self.output_weights),
+            "output_bias": self.output_bias,
+        }
+
+    @classmethod
+    def from_dict(cls, data: object) -> HybridSCReLUNetwork:
+        """Build a hybrid SCReLU network from a version-4 dictionary."""
+        if not isinstance(data, dict):
+            raise ValueError("model data must contain a JSON object")
+        try:
+            version = _as_int(data["version"], "version")
+        except KeyError as exc:
+            raise ValueError("missing model field: version") from exc
+        if version != HYBRID_MODEL_VERSION:
+            raise ValueError("unsupported model version")
+        if "layers" not in data:
+            raise ValueError("missing model field: layers")
+        layers = data["layers"]
+        if (
+            isinstance(layers, bool)
+            or not isinstance(layers, int)
+            or layers != 1
+        ):
+            raise ValueError("unsupported model version")
+        if "activation" not in data:
+            raise ValueError("missing model field: activation")
+        act = data["activation"]
+        if act != "screlu":
+            raise ValueError("unsupported model activation")
+        try:
+            model = cls(
+                input_dim=_as_int(data["input_dim"], "input_dim"),
+                hidden_dim=_as_int(data["hidden_dim"], "hidden_dim"),
+                hidden_weights=_as_matrix(
+                    data["hidden_weights"], "hidden_weights"
+                ),
+                hidden_bias=_as_vector(data["hidden_bias"], "hidden_bias"),
+                output_weights=_as_vector(
+                    data["output_weights"], "output_weights"
+                ),
+                output_bias=_as_float(data["output_bias"], "output_bias"),
+            )
+        except KeyError as exc:
+            raise ValueError(f"missing model field: {exc.args[0]}") from exc
+        model._validate()
+        return model
+
+    def save(self, path: str | Path) -> None:
+        """Write the network weights to ``path`` as compact JSON."""
+        self._validate()
+        target = Path(path)
+        payload = json.dumps(self.to_dict(), separators=(",", ":"))
+        temp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                "w",
+                encoding="utf-8",
+                dir=target.parent,
+                prefix=f".{target.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as handle:
+                temp_path = Path(handle.name)
+                handle.write(payload)
+            os.replace(temp_path, target)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+
+    @classmethod
+    def load(cls, path: str | Path) -> HybridSCReLUNetwork:
+        """Load a version-4 hybrid SCReLU network."""
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("model file must contain a JSON object")
+        model = cls.from_dict(data)
+        if model.input_dim != HYBRID_FEATURE_DIM:
+            raise ValueError(
+                f"model expects {model.input_dim} features, "
+                f"expected {HYBRID_FEATURE_DIM}"
+            )
+        return model
+
+
+Model = ValueNetwork | OneLayerValueNetwork | HybridSCReLUNetwork
 
 
 def _model_value(
@@ -973,7 +1247,7 @@ def _model_value(
     them: int,
     ep: int,
 ) -> float:
-    return model.predict(position_features(us, them, ep))
+    return model.predict(_position_features_for(model, us, them, ep))
 
 
 _DEFAULT_MODEL_PREDICT = ValueNetwork.predict
@@ -985,6 +1259,10 @@ _DEFAULT_ONE_LAYER_PREDICT = OneLayerValueNetwork.predict
 _DEFAULT_ONE_LAYER_FORWARD = OneLayerValueNetwork.forward
 _DEFAULT_ONE_LAYER_PREDICT_PACKED = OneLayerValueNetwork._predict_packed
 _DEFAULT_ONE_LAYER_PACK_INFERENCE = OneLayerValueNetwork._pack_inference
+_DEFAULT_HYBRID_PREDICT = HybridSCReLUNetwork.predict
+_DEFAULT_HYBRID_FORWARD = HybridSCReLUNetwork.forward
+_DEFAULT_HYBRID_PREDICT_PACKED = HybridSCReLUNetwork._predict_packed
+_DEFAULT_HYBRID_PACK_INFERENCE = HybridSCReLUNetwork._pack_inference
 _DEFAULT_MODEL_VALUE = _model_value
 
 
@@ -1020,6 +1298,22 @@ def packed_inference_ok(
             is not _DEFAULT_ONE_LAYER_PREDICT_PACKED
             or OneLayerValueNetwork._pack_inference
             is not _DEFAULT_ONE_LAYER_PACK_INFERENCE
+        ):
+            return False
+        method_names = (
+            "predict",
+            "forward",
+            "_predict_packed",
+            "_pack_inference",
+        )
+    elif type(model) is HybridSCReLUNetwork:
+        if (
+            HybridSCReLUNetwork.predict is not _DEFAULT_HYBRID_PREDICT
+            or HybridSCReLUNetwork.forward is not _DEFAULT_HYBRID_FORWARD
+            or HybridSCReLUNetwork._predict_packed
+            is not _DEFAULT_HYBRID_PREDICT_PACKED
+            or HybridSCReLUNetwork._pack_inference
+            is not _DEFAULT_HYBRID_PACK_INFERENCE
         ):
             return False
         method_names = (
@@ -1159,6 +1453,37 @@ def _validate_time_limit(value: object) -> None:
         raise ValueError("time_limit must be a positive number or None")
 
 
+def _validate_numba_backend(
+    model: Model, discount: float, numba_backend: object | None
+) -> None:
+    if numba_backend is None:
+        return
+    backend_discount = getattr(numba_backend, "discount", None)
+    if isinstance(backend_discount, bool):
+        raise ValueError("numba_backend discount must be a finite number")
+    if isinstance(backend_discount, (int, float)):
+        try:
+            bd = float(backend_discount)
+        except OverflowError as exc:
+            raise ValueError(
+                "numba_backend discount must be a finite number"
+            ) from exc
+        if not math.isfinite(bd):
+            raise ValueError(
+                "numba_backend discount must be a finite number"
+            )
+        if abs(bd - discount) > 1e-12:
+            raise ValueError(
+                "numba_backend discount does not match win_delay_penalty"
+            )
+    backend_model = getattr(numba_backend, "model", None)
+    if isinstance(
+        backend_model,
+        (ValueNetwork, OneLayerValueNetwork, HybridSCReLUNetwork),
+    ) and backend_model is not model:
+        raise ValueError("numba_backend was built for a different model")
+
+
 def _validate_optional_search_depth(value: object) -> None:
     if value is not None:
         _validate_search_depth(value)
@@ -1273,8 +1598,14 @@ def _gen_ordered(us: int, them: int, ep: int) -> list[pr.Move]:
 _TT_EXACT, _TT_LOWER, _TT_UPPER = 0, 1, 2
 _TT_MAX_ENTRIES = 250_000
 EXACT_ENDGAME_MAX_PAWNS = 4
-EXACT_GATE_MIN_PLY = 8
-EXACT_GATE_NODE_BUDGET = 20_000
+EXACT_GATE_MIN_PLY = 5
+EXACT_GATE_NODE_BUDGET = 500_000
+EXACT_GATE_FAST_BUDGET = 50_000
+EXACT_GATE_CHILD_BUDGET = 100_000
+EXACT_GATE_DFPN_EPS_NUM = 2
+_NB_LEAF_CACHE_SIZE = 1 << 20
+_NB_EXACT_TT_SIZE = 1 << 20
+_NB_DFPN_INF = 100_000_000
 _PackedWeights = tuple[
     tuple[tuple[tuple[float, ...], float], ...],
     tuple[tuple[tuple[float, ...], float, float], ...],
@@ -1731,7 +2062,7 @@ def _search_core(
             raw_value = _model_value(model, us, them, ep)
         else:
             raw_value = model._predict_packed(
-                position_features(us, them, ep), packed
+                _position_features_for(model, us, them, ep), packed
             )
         raw_value = min(max(raw_value, 1e-12), _NEXTAFTER_1)
         if memo is not None:
@@ -2057,20 +2388,7 @@ def choose_move(
             <= EXACT_ENDGAME_MAX_PAWNS
         )
     ):
-        backend_discount = getattr(numba_backend, "discount", None)
-        if (
-            isinstance(backend_discount, (int, float))
-            and not isinstance(backend_discount, bool)
-            and abs(float(backend_discount) - discount) > 1e-12
-        ):
-            raise ValueError(
-                "numba_backend discount does not match win_delay_penalty"
-            )
-        backend_model = getattr(numba_backend, "model", None)
-        if isinstance(
-            backend_model, (ValueNetwork, OneLayerValueNetwork)
-        ) and backend_model is not model:
-            raise ValueError("numba_backend was built for a different model")
+        _validate_numba_backend(model, discount, numba_backend)
         return numba_backend.choose_move(  # type: ignore[attr-defined]
             us,
             them,
@@ -2244,7 +2562,7 @@ def _score_child_packed(
     if not pr.has_legal_move(*child):
         return 0.5
     score = _discounted_value(
-        model._predict_packed(position_features(*child), packed),
+        model._predict_packed(_position_features_for(model, *child), packed),
         discount,
     )
     return min(score, _NEXTAFTER_1)
@@ -2297,6 +2615,8 @@ except Exception:  # pragma: no cover - optional acceleration
 _NB_U64 = None
 _NB_U64_0 = None
 _NB_U64_1 = None
+_NB_FULL = None
+_NB_RANK_6 = None
 _NB_RANK_8 = None
 _NB_TT_SIZE = 0
 _NB_PLAY_STACK_DEPTH = 132
@@ -2315,17 +2635,25 @@ _NB_ENCODE_MOVE = None
 _NB_MLP2_PREDICT = None
 _NB_MSB64 = None
 _NB_MIX64 = None
+_NB_FLIP64 = None
+_NB_ABOVE_SAME = None
+_NB_BELOW_SAME = None
+_NB_PASSED_BEHIND = None
+_NB_OWN_INTERCEPT_CONE = None
 _NB_HELPERS_READY = False
+_NB_EXACT_COMPILE_LOCK = threading.Lock()
+_NB_EXACT_COMPILED = False
 
 
 def _ensure_numba_play_helpers() -> bool:
     """Lazily bind the validated Numba helpers from :mod:`train`."""
-    global _NB_U64, _NB_U64_0, _NB_U64_1, _NB_RANK_8, _NB_TT_SIZE
-    global _NB_GEN_ORDERED, _NB_APPLY_MOVE, _NB_HAS_LEGAL_MOVE
+    global _NB_U64, _NB_U64_0, _NB_U64_1, _NB_FULL, _NB_RANK_6, _NB_RANK_8
+    global _NB_TT_SIZE, _NB_GEN_ORDERED, _NB_APPLY_MOVE, _NB_HAS_LEGAL_MOVE
     global _NB_FILL_FEATURES, _NB_CANONICAL_EP, _NB_HAS_IMMEDIATE_WIN
     global _NB_UNSTOPPABLE_WIN_PLIES, _NB_CHILD_WINDOW, _NB_TT_KEY
-    global _NB_ENCODE_MOVE, _NB_MLP2_PREDICT, _NB_MSB64, _NB_MIX64
-    global _NB_HELPERS_READY
+    global _NB_ENCODE_MOVE, _NB_MLP2_PREDICT, _NB_MSB64, _NB_MIX64, _NB_FLIP64
+    global _NB_ABOVE_SAME, _NB_BELOW_SAME, _NB_PASSED_BEHIND
+    global _NB_OWN_INTERCEPT_CONE, _NB_HELPERS_READY
     if _NB_HELPERS_READY:
         return True
     if _njit is None or _np is None:
@@ -2341,6 +2669,8 @@ def _ensure_numba_play_helpers() -> bool:
         _NB_U64 = _train._U64
         _NB_U64_0 = _train._U64_0
         _NB_U64_1 = _train._U64_1
+        _NB_FULL = _NB_U64(0xFFFFFFFFFFFFFFFF)
+        _NB_RANK_6 = _NB_U64(0xFF << 40)
         _NB_RANK_8 = _train._RANK_8
         _NB_TT_SIZE = _train._TT_SIZE
         _NB_GEN_ORDERED = _train._gen_ordered_nb
@@ -2356,6 +2686,13 @@ def _ensure_numba_play_helpers() -> bool:
         _NB_MLP2_PREDICT = _train._mlp_predict_buf_nb
         _NB_MSB64 = _train._msb64
         _NB_MIX64 = _train._mix64_nb
+        _NB_FLIP64 = _train._flip64
+        _NB_ABOVE_SAME = _np.array(_ABOVE_SAME_FILE_T, dtype=_np.uint64)
+        _NB_BELOW_SAME = _np.array(_BELOW_SAME_FILE_T, dtype=_np.uint64)
+        _NB_PASSED_BEHIND = _np.array(_PASSED_BEHIND, dtype=_np.uint64)
+        _NB_OWN_INTERCEPT_CONE = _np.array(
+            _OWN_INTERCEPT_CONE, dtype=_np.uint64
+        )
     except AttributeError:
         traceback.print_exc(file=sys.stderr)
         return False
@@ -2364,6 +2701,12 @@ def _ensure_numba_play_helpers() -> bool:
 
 
 if _njit is not None:
+    _NB_EXACT_FLAG_EMPTY = _np.int8(0)
+    _NB_EXACT_FLAG_LOSS = _np.int8(1)
+    _NB_EXACT_FLAG_WIN = _np.int8(2)
+    _NB_EXACT_FLAG_DRAW = _np.int8(3)
+    _NB_INF_PN = _np.int32(_NB_DFPN_INF)
+
     @_njit(fastmath=True, cache=True)
     def _NB_MLP1_PREDICT(feats, W_h, b_h, W_o, b_o):
         h_dim = W_h.shape[0]
@@ -2379,6 +2722,173 @@ if _njit is not None:
         exp_val = math.exp(logit)
         return exp_val / (1.0 + exp_val)
 
+    @_njit(inline="always", fastmath=True, cache=True)
+    def _NB_MLP1_PREDICT_FAST(feats, W_hT, b_h, W_o, b_o, acc):
+        h_dim = b_h.shape[0]
+        in_dim = W_hT.shape[0]
+        for j in range(h_dim):
+            acc[j] = b_h[j]
+        for i in range(in_dim):
+            fi = feats[i]
+            if fi != 0.0:
+                for j in range(h_dim):
+                    acc[j] += fi * W_hT[i, j]
+        logit = b_o
+        for j in range(h_dim):
+            logit += W_o[j] * math.tanh(acc[j])
+        if logit >= 0.0:
+            return 1.0 / (1.0 + math.exp(-logit))
+        exp_val = math.exp(logit)
+        return exp_val / (1.0 + exp_val)
+
+    @_njit(inline="always", fastmath=True, cache=True)
+    def _NB_ACC_INIT(us, them, W_hT_f32, b_h_f32, acc_us_0, acc_opp_0):
+        h_dim = b_h_f32.shape[0]
+        for j in range(h_dim):
+            acc_us_0[j] = b_h_f32[j]
+            acc_opp_0[j] = b_h_f32[j]
+        bits = us & _NB_U64(0x00FFFFFFFFFFFF00)
+        while bits:
+            bit = bits & (_NB_U64_0 - bits)
+            bits ^= bit
+            sq = _NB_MSB64(bit)
+            r_us = sq - 8
+            r_opp = (sq ^ 56) + 40
+            for j in range(h_dim):
+                acc_us_0[j] += W_hT_f32[r_us, j]
+                acc_opp_0[j] += W_hT_f32[r_opp, j]
+        bits = them & _NB_U64(0x00FFFFFFFFFFFF00)
+        while bits:
+            bit = bits & (_NB_U64_0 - bits)
+            bits ^= bit
+            sq = _NB_MSB64(bit)
+            r_us = sq + 40
+            r_opp = (sq ^ 56) - 8
+            for j in range(h_dim):
+                acc_us_0[j] += W_hT_f32[r_us, j]
+                acc_opp_0[j] += W_hT_f32[r_opp, j]
+
+    @_njit(inline="always", fastmath=True, cache=True)
+    def _NB_ACC_UPDATE(
+        sp, from_bit, to_bit, flags, W_hT_f32, acc_us, acc_opp
+    ):
+        h_dim = acc_us.shape[1]
+        fsq = _NB_MSB64(from_bit)
+        tsq = _NB_MSB64(to_bit)
+        # Child's us = parent's opp; parent's moving us pawn is in child's them slice.
+        # Child's opp = parent's us; parent's moving us pawn stays in child's opp(us) slice.
+        fu = fsq - 8
+        tu = tsq - 8
+        ft = (fsq ^ 56) + 40
+        tt = (tsq ^ 56) + 40
+        sp1 = sp + 1
+        if flags & _NB_U64(5):
+            cap_sq = tsq - 8 if (flags & _NB_U64(4)) else tsq
+            cu = (cap_sq ^ 56) - 8
+            ct = cap_sq + 40
+            if to_bit & _NB_RANK_8:
+                for j in range(h_dim):
+                    acc_us[sp1, j] = (
+                        acc_opp[sp, j] - W_hT_f32[ft, j] - W_hT_f32[cu, j]
+                    )
+                    acc_opp[sp1, j] = (
+                        acc_us[sp, j] - W_hT_f32[fu, j] - W_hT_f32[ct, j]
+                    )
+            else:
+                for j in range(h_dim):
+                    acc_us[sp1, j] = (
+                        acc_opp[sp, j]
+                        - W_hT_f32[ft, j]
+                        + W_hT_f32[tt, j]
+                        - W_hT_f32[cu, j]
+                    )
+                    acc_opp[sp1, j] = (
+                        acc_us[sp, j]
+                        - W_hT_f32[fu, j]
+                        + W_hT_f32[tu, j]
+                        - W_hT_f32[ct, j]
+                    )
+        else:
+            if to_bit & _NB_RANK_8:
+                for j in range(h_dim):
+                    acc_us[sp1, j] = acc_opp[sp, j] - W_hT_f32[ft, j]
+                    acc_opp[sp1, j] = acc_us[sp, j] - W_hT_f32[fu, j]
+            else:
+                for j in range(h_dim):
+                    acc_us[sp1, j] = (
+                        acc_opp[sp, j] - W_hT_f32[ft, j] + W_hT_f32[tt, j]
+                    )
+                    acc_opp[sp1, j] = (
+                        acc_us[sp, j] - W_hT_f32[fu, j] + W_hT_f32[tu, j]
+                    )
+
+    @_njit(inline="always", fastmath=True, cache=True)
+    def _NB_HYBRID_SCRELU_FROM_ACC(
+        acc_row, feats, W_hT_f32, W_o_f32, b_o, scratch_acc_f32
+    ):
+        h_dim = scratch_acc_f32.shape[0]
+        for j in range(h_dim):
+            scratch_acc_f32[j] = acc_row[j]
+        for i in range(84):
+            fi = feats[i]
+            if fi != 0.0:
+                fi32 = _np.float32(fi)
+                row = 96 + i
+                for j in range(h_dim):
+                    scratch_acc_f32[j] += fi32 * W_hT_f32[row, j]
+        logit = b_o
+        for j in range(h_dim):
+            x = scratch_acc_f32[j]
+            if x > 0.0:
+                if x > 1.0:
+                    logit += W_o_f32[j]
+                else:
+                    logit += W_o_f32[j] * (x * x)
+        if logit >= 0.0:
+            return 1.0 / (1.0 + math.exp(-logit))
+        exp_val = math.exp(logit)
+        return exp_val / (1.0 + exp_val)
+
+    @_njit(inline="always", fastmath=True, cache=True)
+    def _NB_HYBRID_SCRELU_PREDICT(
+        us, them, feats, W_hT_f32, b_h_f32, W_o_f32, b_o, acc_f32
+    ):
+        h_dim = b_h_f32.shape[0]
+        for j in range(h_dim):
+            acc_f32[j] = b_h_f32[j]
+        bits = us & _NB_U64(0x00FFFFFFFFFFFF00)
+        while bits:
+            bit = bits & (_NB_U64_0 - bits)
+            bits ^= bit
+            idx = _NB_MSB64(bit) - 8
+            for j in range(h_dim):
+                acc_f32[j] += W_hT_f32[idx, j]
+        bits = them & _NB_U64(0x00FFFFFFFFFFFF00)
+        while bits:
+            bit = bits & (_NB_U64_0 - bits)
+            bits ^= bit
+            idx = _NB_MSB64(bit) + 40
+            for j in range(h_dim):
+                acc_f32[j] += W_hT_f32[idx, j]
+        for i in range(84):
+            fi = feats[i]
+            if fi != 0.0:
+                fi32 = _np.float32(fi)
+                row = 96 + i
+                for j in range(h_dim):
+                    acc_f32[j] += fi32 * W_hT_f32[row, j]
+        logit = b_o
+        for j in range(h_dim):
+            x = acc_f32[j]
+            if x > 0.0:
+                if x > 1.0:
+                    logit += W_o_f32[j]
+                else:
+                    logit += W_o_f32[j] * (x * x)
+        if logit >= 0.0:
+            return 1.0 / (1.0 + math.exp(-logit))
+        exp_val = math.exp(logit)
+        return exp_val / (1.0 + exp_val)
 
     @_njit(nogil=True, cache=True)
     def _NB_REMAINING_BOUND(us, them):
@@ -2397,7 +2907,7 @@ if _njit is not None:
             total += sq >> 3
         return total
 
-    @_njit(nogil=True, cache=True)
+    @_njit(inline="always", nogil=True, cache=True)
     def _NB_STATE_HASH(us, them, ep):
         h = (
             us
@@ -2406,132 +2916,850 @@ if _njit is not None:
         )
         return _NB_MIX64(h)
 
-    @_njit(nogil=True)
-    def _NB_EXACT_WIN(
-        us, them, ep,
-        tt_hash, tt_us, tt_them, tt_ep, tt_flag, tt_move,
-        counter, use_unstoppable, control,
-    ):
-        if control[0] != 0.0:
-            return _np.int64(-2)
-        counter[0] -= 1
-        if counter[0] < 0:
-            return _np.int64(-2)
-        if us == _NB_U64_0:
-            return _np.int64(0)
-        ep = _NB_CANONICAL_EP(ep, us)
-        if not _NB_HAS_LEGAL_MOVE(us, them, ep):
-            return _np.int64(0)
-        if _NB_HAS_IMMEDIATE_WIN(us, them):
-            return _np.int64(1)
-        if use_unstoppable and _NB_UNSTOPPABLE_WIN_PLIES(us, them) == 1:
-            return _np.int64(1)
-        mask = _NB_U64(tt_hash.shape[0] - 1)
-        key = _NB_STATE_HASH(us, them, ep)
-        idx = _np.int64(key & mask)
-        move_code = _np.int32(-1)
-        if tt_flag[idx] != _np.int8(0):
-            if (
-                tt_us[idx] == us
-                and tt_them[idx] == them
-                and tt_ep[idx] == ep
+    @_njit(inline="always", nogil=True, cache=True)
+    def _NB_STATE_HASH_NZ(us, them, ep):
+        h = _NB_STATE_HASH(us, them, ep)
+        return _NB_U64_1 if h == _NB_U64_0 else h
+
+    @_njit(inline="always", cache=True)
+    def _NB_SOUND_D2_WIN(us, them):
+        """Return True iff ``us`` has a forced 3-ply rank-6 promotion win.
+
+        Sound under the draw rule: single push leaves rank 7/8 clear, does not
+        create EP, leaves opponent a legal move, and gives opponent no
+        immediate promotion.
+        """
+        cand = us & _NB_RANK_6
+        if cand == _NB_U64_0:
+            return False
+        empty = _NB_FULL ^ (us | them)
+        clear = cand & (empty >> _NB_U64(8)) & (empty >> _NB_U64(16))
+        while clear:
+            bit = clear & (_NB_U64_0 - clear)
+            clear ^= bit
+            new_us = (us ^ bit) | (bit << _NB_U64(8))
+            c_us = _NB_FLIP64(them)
+            c_them = _NB_FLIP64(new_us)
+            if _NB_HAS_LEGAL_MOVE(
+                c_us, c_them, _NB_U64_0
+            ) and not _NB_HAS_IMMEDIATE_WIN(c_us, c_them):
+                return True
+        return False
+
+    @_njit(inline="always", cache=True)
+    def _NB_SOUND_MULTI_WIN_PLIES(us, them):
+        """Return a sound upper bound on winning plies (``3`` is exact).
+
+        For ``win_plies >= 5`` the returned count is an upper bound on plies
+        to promotion, so ``0.5 * (1 + discount ** (win_plies - 1))`` is a
+        sound lower bound on the discounted score.  Returns ``0`` when no
+        stalemate-safe unstoppable win is proven under the draw rule.
+        """
+        if _NB_SOUND_D2_WIN(us, them):
+            return _np.int64(3)
+        occupied = us | them
+        own_best = 99
+        bits = us
+        while bits:
+            bit = bits & (_NB_U64_0 - bits)
+            bits ^= bit
+            sq = _NB_MSB64(bit)
+            if not (occupied & _NB_ABOVE_SAME[sq]) and not (
+                them & _NB_OWN_INTERCEPT_CONE[sq]
             ):
-                if tt_flag[idx] == _np.int8(2):
-                    return _np.int64(1)
-                if tt_flag[idx] == _np.int8(3):
-                    return _np.int64(0)
-                return _np.int64(-1)
-            move_code = tt_move[idx]
-        moves = _np.empty((64, 3), dtype=_np.uint64)
-        num = _NB_GEN_ORDERED(us, them, ep, moves)
-        if num == 0:
-            tt_hash[idx] = key
-            tt_us[idx] = us
-            tt_them[idx] = them
-            tt_ep[idx] = ep
-            tt_flag[idx] = _np.int8(3)
-            tt_move[idx] = _np.int32(-1)
+                rank = sq >> 3
+                dist = 7 - rank
+                if rank == 1:
+                    dist -= 1
+                if dist < own_best:
+                    own_best = dist
+        if own_best == 99 or own_best <= 2:
             return _np.int64(0)
-        if move_code >= _np.int32(0):
-            code = int(move_code)
-            target_from = _NB_U64_1 << _NB_U64(code & 63)
-            target_to = _NB_U64_1 << _NB_U64((code >> 6) & 63)
-            target_flags = _NB_U64((code >> 12) & 7)
-            for k in range(num):
-                if (
-                    moves[k, 0] == target_from
-                    and moves[k, 1] == target_to
-                    and moves[k, 2] == target_flags
-                ):
-                    if k != 0:
-                        for col in range(3):
-                            tmp = moves[0, col]
-                            moves[0, col] = moves[k, col]
-                            moves[k, col] = tmp
-                    break
-        has_draw = False
+        opp_lb = 99
+        bits = them
+        while bits:
+            bit = bits & (_NB_U64_0 - bits)
+            bits ^= bit
+            sq = _NB_MSB64(bit)
+            rank = sq >> 3
+            dist = rank
+            if rank == 6:
+                dist -= 1
+            if dist < opp_lb:
+                opp_lb = dist
+        if own_best > opp_lb:
+            return _np.int64(0)
+        bits = them
+        while bits:
+            bit = bits & (_NB_U64_0 - bits)
+            bits ^= bit
+            qsq = _NB_MSB64(bit)
+            if not (occupied & _NB_BELOW_SAME[qsq]) and not (
+                us & _NB_PASSED_BEHIND[qsq]
+            ):
+                return _np.int64(2 * own_best - 1)
+        return _np.int64(0)
+
+    @_njit(inline="always", cache=True)
+    def _NB_FAST_UNSTOPPABLE_WIN(us, them, ep):
+        """Bitboard-prefiltered stalemate-safe unstoppable win check."""
+        occ = us | them
+        blocked_below = occ >> _NB_U64(8)
+        blocked_below |= blocked_below >> _NB_U64(8)
+        blocked_below |= blocked_below >> _NB_U64(16)
+        blocked_below |= blocked_below >> _NB_U64(32)
+        free_file = us & ~blocked_below
+        if free_file == _NB_U64_0:
+            return False
+        if _NB_SOUND_D2_WIN(us, them):
+            return True
+        own_best = 99
+        bits = free_file
+        while bits:
+            bit = bits & (_NB_U64_0 - bits)
+            bits ^= bit
+            sq = _NB_MSB64(bit)
+            if not (them & _NB_OWN_INTERCEPT_CONE[sq]):
+                rank = sq >> 3
+                dist = 7 - rank
+                if rank == 1:
+                    dist -= 1
+                if dist < own_best:
+                    own_best = dist
+        if own_best == 99:
+            return False
+        if own_best == 1:
+            return True
+        if own_best == 2:
+            return False
+        opp_lb = 99
+        if them & _NB_U64(0x000000000000FF00):
+            opp_lb = 1
+        elif them & _NB_U64(0x0000000000FF0000):
+            opp_lb = 2
+        elif them & _NB_U64(0x00000000FF000000):
+            opp_lb = 3
+        elif them & _NB_U64(0x000000FF00000000):
+            opp_lb = 4
+        elif them & _NB_U64(0x00FF000000000000):
+            opp_lb = 5
+        elif them & _NB_U64(0x0000FF0000000000):
+            opp_lb = 5
+        if own_best > opp_lb:
+            return False
+        blocked_above = occ << _NB_U64(8)
+        blocked_above |= blocked_above << _NB_U64(8)
+        blocked_above |= blocked_above << _NB_U64(16)
+        blocked_above |= blocked_above << _NB_U64(32)
+        opp_free = them & ~blocked_above
+        while opp_free:
+            bit = opp_free & (_NB_U64_0 - opp_free)
+            opp_free ^= bit
+            sq = _NB_MSB64(bit)
+            rank = sq >> 3
+            q_dist = rank
+            if rank == 6:
+                q_dist -= 1
+            if q_dist >= own_best and not (us & _NB_PASSED_BEHIND[sq]):
+                return True
+        return False
+
+    @_njit(inline="always", cache=True)
+    def _NB_FAST_UNSTOPPABLE_MOVE(us, them, ep):
+        """Return encoded move code for a proven stalemate-safe win."""
+        if _NB_HAS_IMMEDIATE_WIN(us, them):
+            rank7 = us & _NB_U64(0x00FF000000000000)
+            empty = _NB_FULL ^ (us | them)
+            left = ((rank7 & _NB_U64(0xFEFEFEFEFEFEFEFE)) << _NB_U64(7)) & them
+            if left:
+                tb = left & (_NB_U64_0 - left)
+                return _NB_ENCODE_MOVE(tb >> _NB_U64(7), tb, _NB_U64(1))
+            right = (
+                (rank7 & _NB_U64(0x7F7F7F7F7F7F7F7F)) << _NB_U64(9)
+            ) & them
+            if right:
+                tb = right & (_NB_U64_0 - right)
+                return _NB_ENCODE_MOVE(tb >> _NB_U64(9), tb, _NB_U64(1))
+            quiet = (rank7 << _NB_U64(8)) & empty
+            if quiet:
+                tb = quiet & (_NB_U64_0 - quiet)
+                return _NB_ENCODE_MOVE(tb >> _NB_U64(8), tb, _NB_U64_0)
+        cand = us & _NB_RANK_6
+        if cand != _NB_U64_0:
+            empty = _NB_FULL ^ (us | them)
+            clear = cand & (empty >> _NB_U64(8)) & (empty >> _NB_U64(16))
+            while clear:
+                bit = clear & (_NB_U64_0 - clear)
+                clear ^= bit
+                new_us = (us ^ bit) | (bit << _NB_U64(8))
+                c_us = _NB_FLIP64(them)
+                c_them = _NB_FLIP64(new_us)
+                if _NB_HAS_LEGAL_MOVE(
+                    c_us, c_them, _NB_U64_0
+                ) and not _NB_HAS_IMMEDIATE_WIN(c_us, c_them):
+                    return _NB_ENCODE_MOVE(bit, bit << _NB_U64(8), _NB_U64_0)
+        occupied = us | them
+        own_best = 99
+        best_sq = -1
+        bits = us
+        while bits:
+            bit = bits & (_NB_U64_0 - bits)
+            bits ^= bit
+            sq = _NB_MSB64(bit)
+            if not (occupied & _NB_ABOVE_SAME[sq]) and not (
+                them & _NB_OWN_INTERCEPT_CONE[sq]
+            ):
+                rank = sq >> 3
+                dist = 7 - rank
+                if rank == 1:
+                    dist -= 1
+                if dist < own_best:
+                    own_best = dist
+                    best_sq = sq
+        if best_sq < 0:
+            return _np.int32(-1)
+        rank = best_sq >> 3
+        fb = _NB_U64_1 << _NB_U64(best_sq)
+        if rank == 1:
+            return _NB_ENCODE_MOVE(fb, _NB_U64_1 << _NB_U64(best_sq + 16), _NB_U64(2))
+        return _NB_ENCODE_MOVE(fb, _NB_U64_1 << _NB_U64(best_sq + 8), _NB_U64_0)
+
+    @_njit(inline="always", cache=True)
+    def _NB_FAST_ORDER_MOVES(
+        us, them, mbuf, num, killer0, killer1, history, scores
+    ):
+        """Order solver moves: passer > capture > EP > killer > history/race."""
+        occ = us | them
+        blocked_below = occ >> _NB_U64(8)
+        blocked_below |= blocked_below >> _NB_U64(8)
+        blocked_below |= blocked_below >> _NB_U64(16)
+        blocked_below |= blocked_below >> _NB_U64(32)
         for k in range(num):
-            fb = moves[k, 0]
-            tb = moves[k, 1]
-            fl = moves[k, 2]
+            fb = mbuf[k, 0]
+            tb = mbuf[k, 1]
+            fl = mbuf[k, 2]
             if tb & _NB_RANK_8:
-                tt_hash[idx] = key
-                tt_us[idx] = us
-                tt_them[idx] = them
-                tt_ep[idx] = ep
-                tt_flag[idx] = _np.int8(2)
-                tt_move[idx] = _NB_ENCODE_MOVE(fb, tb, fl)
-                return _np.int64(1)
+                sc = _np.int32(1_000_000_000)
+            else:
+                to_sq = _NB_MSB64(tb)
+                to_rank = to_sq >> 3
+                free_ahead = (tb & ~blocked_below) != _NB_U64_0
+                if free_ahead and not (them & _NB_OWN_INTERCEPT_CONE[to_sq]):
+                    sc = _np.int32(300_000 + to_rank * 12000)
+                    if fl & _NB_U64(5):
+                        sc += _np.int32(150_000)
+                elif fl & _NB_U64(1):
+                    sc = _np.int32(200_000 + to_rank * 4000)
+                elif fl & _NB_U64(4):
+                    sc = _np.int32(190_000 + to_rank * 4000)
+                else:
+                    mc = _NB_ENCODE_MOVE(fb, tb, fl)
+                    if mc == killer0:
+                        sc = _np.int32(120_000)
+                    elif mc == killer1:
+                        sc = _np.int32(110_000)
+                    else:
+                        sc = history[_NB_MSB64(fb) * 64 + to_sq]
+                        if free_ahead:
+                            sc += _np.int32(20_000 + to_rank * 2500)
+                        else:
+                            sc += _np.int32(to_rank * 1000)
+                        if fl & _NB_U64(2):
+                            sc += _np.int32(4_000)
+            scores[k] = sc
+        for i in range(1, num):
+            sc_i = scores[i]
+            m0 = mbuf[i, 0]
+            m1 = mbuf[i, 1]
+            m2 = mbuf[i, 2]
+            j = i - 1
+            while j >= 0 and scores[j] < sc_i:
+                scores[j + 1] = scores[j]
+                mbuf[j + 1, 0] = mbuf[j, 0]
+                mbuf[j + 1, 1] = mbuf[j, 1]
+                mbuf[j + 1, 2] = mbuf[j, 2]
+                j -= 1
+            scores[j + 1] = sc_i
+            mbuf[j + 1, 0] = m0
+            mbuf[j + 1, 1] = m1
+            mbuf[j + 1, 2] = m2
+
+    @_njit(nogil=True, cache=True)
+    def _NB_SOLVE_ITER(
+        root_us,
+        root_them,
+        root_ep,
+        tt_us,
+        tt_them,
+        tt_ep,
+        tt_flag,
+        tt_move,
+        node_budget,
+        control,
+        moves_stack,
+        scores_stack,
+        killers,
+        history,
+        s_us,
+        s_them,
+        s_ep,
+        s_idx,
+        s_num,
+        s_k,
+        s_has_draw,
+        s_best_move,
+        s_first_move,
+    ):
+        """Iterative cached exact W/L/D solver.
+
+        Returns ``(result, nodes_used, move_code)`` with ``1`` = win,
+        ``0`` = draw, ``-1`` = loss, ``-2`` = budget exhausted or cancelled.
+        """
+        nodes = _np.int64(0)
+        mask = _NB_U64(tt_us.shape[0] - 1)
+        sp = 0
+        s_us[0] = root_us
+        s_them[0] = root_them
+        s_ep[0] = _NB_CANONICAL_EP(root_ep, root_us)
+        s_k[0] = -1
+        ret_val = _np.int64(0)
+        have_child = False
+
+        while sp >= 0:
+            if s_k[sp] == -1:
+                if (nodes & 1023) == 0 and control[0] != 0.0:
+                    return _np.int64(-2), nodes, _np.int32(-1)
+                nodes += 1
+                if nodes > node_budget:
+                    return _np.int64(-2), nodes - 1, _np.int32(-1)
+                us = s_us[sp]
+                them = s_them[sp]
+                ep = s_ep[sp]
+                if us == _NB_U64_0 or not _NB_HAS_LEGAL_MOVE(us, them, ep):
+                    ret_val = _np.int64(0)
+                    if sp == 0:
+                        return ret_val, nodes, _np.int32(-1)
+                    sp -= 1
+                    have_child = True
+                    continue
+                if _NB_HAS_IMMEDIATE_WIN(us, them) or _NB_FAST_UNSTOPPABLE_WIN(
+                    us, them, ep
+                ):
+                    if sp == 0:
+                        return (
+                            _np.int64(1),
+                            nodes,
+                            _NB_FAST_UNSTOPPABLE_MOVE(us, them, ep),
+                        )
+                    ret_val = _np.int64(1)
+                    sp -= 1
+                    have_child = True
+                    continue
+                idx = _np.int64(_NB_STATE_HASH(us, them, ep) & mask)
+                flag = tt_flag[idx]
+                if (
+                    flag != _NB_EXACT_FLAG_EMPTY
+                    and tt_us[idx] == us
+                    and tt_them[idx] == them
+                    and tt_ep[idx] == ep
+                ):
+                    if flag == _NB_EXACT_FLAG_WIN:
+                        ret_val = _np.int64(1)
+                    elif flag == _NB_EXACT_FLAG_DRAW:
+                        ret_val = _np.int64(0)
+                    else:
+                        ret_val = _np.int64(-1)
+                    if sp == 0:
+                        return ret_val, nodes, tt_move[idx]
+                    sp -= 1
+                    have_child = True
+                    continue
+                mbuf = moves_stack[sp]
+                num = _NB_GEN_ORDERED(us, them, ep, mbuf)
+                if num == 0:
+                    tt_us[idx] = us
+                    tt_them[idx] = them
+                    tt_ep[idx] = ep
+                    tt_flag[idx] = _NB_EXACT_FLAG_DRAW
+                    tt_move[idx] = _np.int32(-1)
+                    ret_val = _np.int64(0)
+                    if sp == 0:
+                        return ret_val, nodes, _np.int32(-1)
+                    sp -= 1
+                    have_child = True
+                    continue
+                if num > 1:
+                    _NB_FAST_ORDER_MOVES(
+                        us,
+                        them,
+                        mbuf,
+                        num,
+                        killers[sp, 0],
+                        killers[sp, 1],
+                        history,
+                        scores_stack[sp],
+                    )
+                s_idx[sp] = idx
+                s_num[sp] = num
+                s_k[sp] = 0
+                s_has_draw[sp] = _np.int8(0)
+                s_best_move[sp] = _np.int32(-1)
+                s_first_move[sp] = _NB_ENCODE_MOVE(
+                    mbuf[0, 0], mbuf[0, 1], mbuf[0, 2]
+                )
+                have_child = False
+            elif have_child:
+                k_done = s_k[sp] - 1
+                if ret_val == -1:
+                    mbuf = moves_stack[sp]
+                    fb = mbuf[k_done, 0]
+                    tb = mbuf[k_done, 1]
+                    fl = mbuf[k_done, 2]
+                    win_mc = _NB_ENCODE_MOVE(fb, tb, fl)
+                    if killers[sp, 0] != win_mc:
+                        killers[sp, 1] = killers[sp, 0]
+                        killers[sp, 0] = win_mc
+                    h_idx = _NB_MSB64(fb) * 64 + _NB_MSB64(tb)
+                    hv = history[h_idx] + _np.int32(k_done * 8 + 16)
+                    history[h_idx] = _np.int32(80_000) if hv > 80_000 else hv
+                    idx = s_idx[sp]
+                    tt_us[idx] = s_us[sp]
+                    tt_them[idx] = s_them[sp]
+                    tt_ep[idx] = s_ep[sp]
+                    tt_flag[idx] = _NB_EXACT_FLAG_WIN
+                    tt_move[idx] = win_mc
+                    if sp == 0:
+                        return _np.int64(1), nodes, win_mc
+                    ret_val = _np.int64(1)
+                    sp -= 1
+                    have_child = True
+                    continue
+                if ret_val == 0 and s_has_draw[sp] == 0:
+                    s_has_draw[sp] = _np.int8(1)
+                    mbuf = moves_stack[sp]
+                    s_best_move[sp] = _NB_ENCODE_MOVE(
+                        mbuf[k_done, 0], mbuf[k_done, 1], mbuf[k_done, 2]
+                    )
+                have_child = False
+
+            k = s_k[sp]
+            num = s_num[sp]
+            if k >= num:
+                idx = s_idx[sp]
+                tt_us[idx] = s_us[sp]
+                tt_them[idx] = s_them[sp]
+                tt_ep[idx] = s_ep[sp]
+                if s_has_draw[sp] != 0:
+                    tt_flag[idx] = _NB_EXACT_FLAG_DRAW
+                    out_mc = s_best_move[sp]
+                    ret_val = _np.int64(0)
+                else:
+                    tt_flag[idx] = _NB_EXACT_FLAG_LOSS
+                    out_mc = s_first_move[sp]
+                    ret_val = _np.int64(-1)
+                tt_move[idx] = out_mc
+                if sp == 0:
+                    return ret_val, nodes, out_mc
+                sp -= 1
+                have_child = True
+                continue
+
+            mbuf = moves_stack[sp]
+            fb = mbuf[k, 0]
+            tb = mbuf[k, 1]
+            fl = mbuf[k, 2]
+            if tb & _NB_RANK_8:
+                win_mc = _NB_ENCODE_MOVE(fb, tb, fl)
+                idx = s_idx[sp]
+                tt_us[idx] = s_us[sp]
+                tt_them[idx] = s_them[sp]
+                tt_ep[idx] = s_ep[sp]
+                tt_flag[idx] = _NB_EXACT_FLAG_WIN
+                tt_move[idx] = win_mc
+                if sp == 0:
+                    return _np.int64(1), nodes, win_mc
+                ret_val = _np.int64(1)
+                sp -= 1
+                have_child = True
+                continue
+
+            s_k[sp] = k + 1
             c_us, c_them, c_ep = _NB_APPLY_MOVE(
-                us, them, ep, fb, tb, fl
+                s_us[sp], s_them[sp], s_ep[sp], fb, tb, fl
             )
-            child = _NB_EXACT_WIN(
-                c_us, c_them, c_ep,
-                tt_hash, tt_us, tt_them, tt_ep, tt_flag, tt_move,
-                counter, use_unstoppable, control,
-            )
-            if child == -2:
-                return _np.int64(-2)
-            if child == -1:
-                tt_hash[idx] = key
-                tt_us[idx] = us
-                tt_them[idx] = them
-                tt_ep[idx] = ep
-                tt_flag[idx] = _np.int8(2)
-                tt_move[idx] = _NB_ENCODE_MOVE(fb, tb, fl)
-                return _np.int64(1)
-            if child == 0:
-                has_draw = True
-        tt_hash[idx] = key
+            if sp + 1 >= s_us.shape[0] - 1:
+                return _np.int64(-2), nodes, _np.int32(-1)
+            sp += 1
+            s_us[sp] = c_us
+            s_them[sp] = c_them
+            s_ep[sp] = _NB_CANONICAL_EP(c_ep, c_us)
+            s_k[sp] = -1
+            have_child = False
+
+        return _np.int64(-2), nodes, _np.int32(-1)
+
+    @_njit(inline="always", cache=True)
+    def _NB_DFPN_SAT_ADD(a, b):
+        if a >= _NB_INF_PN or b >= _NB_INF_PN:
+            return _NB_INF_PN
+        s = a + b
+        return _NB_INF_PN if s >= _NB_INF_PN or s < 0 else s
+
+    @_njit(inline="always", cache=True)
+    def _NB_DFPN_EPS_THRESH(val, eps_num):
+        if val >= _NB_INF_PN:
+            return _NB_INF_PN
+        add = (_np.int64(val) * _np.int64(eps_num)) >> 4
+        if add < 1:
+            add = 1
+        out = _np.int64(val) + add
+        if out >= _np.int64(_NB_INF_PN):
+            return _NB_INF_PN
+        return _np.int32(out)
+
+    @_njit(inline="always", cache=True)
+    def _NB_DFPN1_LOOKUP(
+        tt_us, tt_them, tt_ep, tt_wpn, tt_wdn, tt_lpn, tt_ldn, tt_valid,
+        mask, us, them, ep, kind,
+    ):
+        idx = _np.int64(_NB_STATE_HASH(us, them, ep) & mask)
+        if (
+            tt_valid[idx] != _np.int8(0)
+            and tt_us[idx] == us
+            and tt_them[idx] == them
+            and tt_ep[idx] == ep
+        ):
+            if kind == 0:
+                return tt_wpn[idx], tt_wdn[idx]
+            return tt_lpn[idx], tt_ldn[idx]
+        return _np.int32(1), _np.int32(1)
+
+    @_njit(inline="always", cache=True)
+    def _NB_DFPN1_STORE(
+        tt_us, tt_them, tt_ep, tt_wpn, tt_wdn, tt_lpn, tt_ldn, tt_valid,
+        mask, us, them, ep, kind, pn, dn,
+    ):
+        idx = _np.int64(_NB_STATE_HASH(us, them, ep) & mask)
+        if (
+            tt_valid[idx] != _np.int8(0)
+            and tt_us[idx] == us
+            and tt_them[idx] == them
+            and tt_ep[idx] == ep
+        ):
+            if kind == 0:
+                tt_wpn[idx] = pn
+                tt_wdn[idx] = dn
+                if pn == 0:
+                    tt_lpn[idx] = _NB_INF_PN
+                    tt_ldn[idx] = _np.int32(0)
+            else:
+                tt_lpn[idx] = pn
+                tt_ldn[idx] = dn
+                if pn == 0:
+                    tt_wpn[idx] = _NB_INF_PN
+                    tt_wdn[idx] = _np.int32(0)
+            return
         tt_us[idx] = us
         tt_them[idx] = them
         tt_ep[idx] = ep
-        tt_move[idx] = _NB_ENCODE_MOVE(
-            moves[0, 0], moves[0, 1], moves[0, 2]
-        )
-        if has_draw:
-            tt_flag[idx] = _np.int8(3)
-            return _np.int64(0)
-        tt_flag[idx] = _np.int8(1)
-        return _np.int64(-1)
+        tt_valid[idx] = _np.int8(1)
+        if kind == 0:
+            tt_wpn[idx] = pn
+            tt_wdn[idx] = dn
+            if pn == 0:
+                tt_lpn[idx] = _NB_INF_PN
+                tt_ldn[idx] = _np.int32(0)
+            else:
+                tt_lpn[idx] = _np.int32(1)
+                tt_ldn[idx] = _np.int32(1)
+        else:
+            tt_lpn[idx] = pn
+            tt_ldn[idx] = dn
+            if pn == 0:
+                tt_wpn[idx] = _NB_INF_PN
+                tt_wdn[idx] = _np.int32(0)
+            else:
+                tt_wpn[idx] = _np.int32(1)
+                tt_wdn[idx] = _np.int32(1)
 
     @_njit(nogil=True, cache=True)
-    def _NB_LOOKUP_MOVE(
-        us, them, ep, tt_hash, tt_us, tt_them, tt_ep, tt_flag, tt_move
+    def _NB_DFPN_FAST_KIND(
+        root_us,
+        root_them,
+        root_ep,
+        root_kind,
+        tt_us,
+        tt_them,
+        tt_ep,
+        tt_wpn,
+        tt_wdn,
+        tt_lpn,
+        tt_ldn,
+        tt_valid,
+        node_budget,
+        eps_num,
+        control,
+        moves_stack,
+        c_pn_stack,
+        c_dn_stack,
+        c_us_stack,
+        c_them_stack,
+        c_ep_stack,
+        s_us,
+        s_them,
+        s_ep,
+        s_kind,
+        s_th_pn,
+        s_th_dn,
+        s_num,
+        s_best_idx,
     ):
-        if us == _NB_U64_0:
-            return _np.int32(-1)
-        ep = _NB_CANONICAL_EP(ep, us)
-        key = _NB_STATE_HASH(us, them, ep)
-        idx = _np.int64(key & _NB_U64(tt_hash.shape[0] - 1))
-        if tt_flag[idx] != _np.int8(0):
-            if (
-                tt_us[idx] == us
-                and tt_them[idx] == them
-                and tt_ep[idx] == ep
-            ):
-                return tt_move[idx]
-        return _np.int32(-1)
+        """Iterative cached 1-bucket dual-kind DF-PN solver.
+
+        For ``root_kind=0`` returns ``1`` when proven winning (with winning
+        move code), ``0`` when proven not-winning (draw or loss), or ``-2``
+        when budget exhausted or cancelled.
+        """
+        mask = _NB_U64(tt_us.shape[0] - 1)
+        nodes = _np.int64(0)
+        if control[0] != 0.0 or node_budget <= 0:
+            return _np.int64(-2), nodes, _np.int32(-1)
+        r_ep = _NB_CANONICAL_EP(root_ep, root_us)
+        if root_us == _NB_U64_0 or not _NB_HAS_LEGAL_MOVE(
+            root_us, root_them, r_ep
+        ):
+            return _np.int64(0), _np.int64(1), _np.int32(-1)
+        if _NB_HAS_IMMEDIATE_WIN(
+            root_us, root_them
+        ) or _NB_FAST_UNSTOPPABLE_WIN(root_us, root_them, r_ep):
+            if root_kind == 0:
+                return (
+                    _np.int64(1),
+                    _np.int64(1),
+                    _NB_FAST_UNSTOPPABLE_MOVE(root_us, root_them, r_ep),
+                )
+            return _np.int64(0), _np.int64(1), _np.int32(-1)
+
+        rpn, rdn = _NB_DFPN1_LOOKUP(
+            tt_us, tt_them, tt_ep, tt_wpn, tt_wdn, tt_lpn, tt_ldn, tt_valid,
+            mask, root_us, root_them, r_ep, _np.int8(root_kind),
+        )
+        if rpn == 0 or rdn == 0:
+            mc = _np.int32(-1)
+            mbuf = moves_stack[0]
+            num = _NB_GEN_ORDERED(root_us, root_them, r_ep, mbuf)
+            ckind = _np.int8(1 - root_kind)
+            if root_kind == 0 and rpn == 0:
+                for k in range(num):
+                    fb = mbuf[k, 0]
+                    tb = mbuf[k, 1]
+                    fl = mbuf[k, 2]
+                    if tb & _NB_RANK_8:
+                        mc = _NB_ENCODE_MOVE(fb, tb, fl)
+                        break
+                    cus, cthem, cep = _NB_APPLY_MOVE(
+                        root_us, root_them, r_ep, fb, tb, fl
+                    )
+                    cep = _NB_CANONICAL_EP(cep, cus)
+                    cpn, _ = _NB_DFPN1_LOOKUP(
+                        tt_us, tt_them, tt_ep, tt_wpn, tt_wdn, tt_lpn, tt_ldn,
+                        tt_valid, mask, cus, cthem, cep, ckind,
+                    )
+                    if cpn == 0:
+                        mc = _NB_ENCODE_MOVE(fb, tb, fl)
+                        break
+                if mc >= _np.int32(0):
+                    return _np.int64(1), _np.int64(1), mc
+            elif root_kind == 1 and rdn == 0:
+                for k in range(num):
+                    fb = mbuf[k, 0]
+                    tb = mbuf[k, 1]
+                    fl = mbuf[k, 2]
+                    if tb & _NB_RANK_8:
+                        mc = _NB_ENCODE_MOVE(fb, tb, fl)
+                        break
+                    cus, cthem, cep = _NB_APPLY_MOVE(
+                        root_us, root_them, r_ep, fb, tb, fl
+                    )
+                    cep = _NB_CANONICAL_EP(cep, cus)
+                    _, cdn = _NB_DFPN1_LOOKUP(
+                        tt_us, tt_them, tt_ep, tt_wpn, tt_wdn, tt_lpn, tt_ldn,
+                        tt_valid, mask, cus, cthem, cep, ckind,
+                    )
+                    if cdn == 0:
+                        mc = _NB_ENCODE_MOVE(fb, tb, fl)
+                        break
+                if mc >= _np.int32(0):
+                    return _np.int64(0), _np.int64(1), mc
+            else:
+                return (
+                    (_np.int64(1) if rpn == 0 else _np.int64(0)),
+                    _np.int64(1),
+                    _np.int32(-1),
+                )
+            # Evicted winning/drawing child TT slot: fall through to re-prove
+            # so a valid move code is always returned.
+
+        sp = 0
+        s_us[0] = root_us
+        s_them[0] = root_them
+        s_ep[0] = r_ep
+        s_kind[0] = _np.int8(root_kind)
+        s_th_pn[0] = _NB_INF_PN
+        s_th_dn[0] = _NB_INF_PN
+        s_num[0] = -1
+        s_best_idx[0] = -1
+
+        while sp >= 0:
+            if s_num[sp] == -1:
+                if (nodes & 1023) == 0 and control[0] != 0.0:
+                    return _np.int64(-2), nodes, _np.int32(-1)
+                nodes += 1
+                if nodes > node_budget:
+                    return _np.int64(-2), nodes - 1, _np.int32(-1)
+                us = s_us[sp]
+                them = s_them[sp]
+                ep = s_ep[sp]
+                kind = s_kind[sp]
+                ckind = _np.int8(1 - kind)
+                mbuf = moves_stack[sp]
+                num = _NB_GEN_ORDERED(us, them, ep, mbuf)
+                if num == 0:
+                    _NB_DFPN1_STORE(
+                        tt_us, tt_them, tt_ep, tt_wpn, tt_wdn, tt_lpn, tt_ldn,
+                        tt_valid, mask, us, them, ep, kind, _NB_INF_PN,
+                        _np.int32(0),
+                    )
+                    if sp == 0:
+                        return _np.int64(0), nodes, _np.int32(-1)
+                    sp -= 1
+                    bi = s_best_idx[sp]
+                    c_pn_stack[sp, bi] = _NB_INF_PN
+                    c_dn_stack[sp, bi] = _np.int32(0)
+                    continue
+                s_num[sp] = num
+                for k in range(num):
+                    fb = mbuf[k, 0]
+                    tb = mbuf[k, 1]
+                    fl = mbuf[k, 2]
+                    if tb & _NB_RANK_8:
+                        c_us_stack[sp, k] = _NB_U64_0
+                        c_them_stack[sp, k] = _NB_U64_0
+                        c_ep_stack[sp, k] = _NB_U64_0
+                        if kind == 0:
+                            c_pn_stack[sp, k] = _np.int32(0)
+                            c_dn_stack[sp, k] = _NB_INF_PN
+                        else:
+                            c_pn_stack[sp, k] = _NB_INF_PN
+                            c_dn_stack[sp, k] = _np.int32(0)
+                        continue
+                    cus, cthem, cep = _NB_APPLY_MOVE(us, them, ep, fb, tb, fl)
+                    cep = _NB_CANONICAL_EP(cep, cus)
+                    c_us_stack[sp, k] = cus
+                    c_them_stack[sp, k] = cthem
+                    c_ep_stack[sp, k] = cep
+                    cpn, cdn = _NB_DFPN1_LOOKUP(
+                        tt_us, tt_them, tt_ep, tt_wpn, tt_wdn, tt_lpn, tt_ldn,
+                        tt_valid, mask, cus, cthem, cep, ckind,
+                    )
+                    c_pn_stack[sp, k] = cpn
+                    c_dn_stack[sp, k] = cdn
+
+            kind = s_kind[sp]
+            num = s_num[sp]
+            if kind == 0:
+                pn = _NB_INF_PN
+                pn2 = _NB_INF_PN
+                dn = _np.int32(0)
+                best_k = 0
+                for k in range(num):
+                    cpn = c_pn_stack[sp, k]
+                    cdn = c_dn_stack[sp, k]
+                    dn = _NB_DFPN_SAT_ADD(dn, cdn)
+                    if cpn < pn:
+                        pn2 = pn
+                        pn = cpn
+                        best_k = k
+                    elif cpn < pn2:
+                        pn2 = cpn
+            else:
+                dn = _NB_INF_PN
+                dn2 = _NB_INF_PN
+                pn = _np.int32(0)
+                best_k = 0
+                for k in range(num):
+                    cpn = c_pn_stack[sp, k]
+                    cdn = c_dn_stack[sp, k]
+                    pn = _NB_DFPN_SAT_ADD(pn, cpn)
+                    if cdn < dn:
+                        dn2 = dn
+                        dn = cdn
+                        best_k = k
+                    elif cdn < dn2:
+                        dn2 = cdn
+
+            if pn == 0 or dn == 0 or pn >= s_th_pn[sp] or dn >= s_th_dn[sp]:
+                _NB_DFPN1_STORE(
+                    tt_us, tt_them, tt_ep, tt_wpn, tt_wdn, tt_lpn, tt_ldn,
+                    tt_valid, mask, s_us[sp], s_them[sp], s_ep[sp], kind,
+                    pn, dn,
+                )
+                if sp == 0:
+                    mc = _np.int32(-1)
+                    if (root_kind == 0 and pn == 0) or (
+                        root_kind == 1 and dn == 0
+                    ):
+                        mbuf = moves_stack[0]
+                        mc = _NB_ENCODE_MOVE(
+                            mbuf[best_k, 0], mbuf[best_k, 1], mbuf[best_k, 2]
+                        )
+                    if pn == 0:
+                        return _np.int64(1), nodes, mc
+                    if dn == 0:
+                        return _np.int64(0), nodes, mc
+                    return _np.int64(-2), nodes, _np.int32(-1)
+                sp -= 1
+                bi = s_best_idx[sp]
+                c_pn_stack[sp, bi] = pn
+                c_dn_stack[sp, bi] = dn
+                continue
+
+            s_best_idx[sp] = best_k
+            if kind == 0:
+                child_th_dn = s_th_dn[sp] - dn + c_dn_stack[sp, best_k]
+                if child_th_dn > _NB_INF_PN:
+                    child_th_dn = _NB_INF_PN
+                p_lim = (
+                    _NB_DFPN_EPS_THRESH(pn2, eps_num)
+                    if eps_num > 0
+                    else _NB_DFPN_SAT_ADD(pn2, _np.int32(1))
+                )
+                child_th_pn = s_th_pn[sp] if s_th_pn[sp] < p_lim else p_lim
+            else:
+                child_th_pn = s_th_pn[sp] - pn + c_pn_stack[sp, best_k]
+                if child_th_pn > _NB_INF_PN:
+                    child_th_pn = _NB_INF_PN
+                d_lim = (
+                    _NB_DFPN_EPS_THRESH(dn2, eps_num)
+                    if eps_num > 0
+                    else _NB_DFPN_SAT_ADD(dn2, _np.int32(1))
+                )
+                child_th_dn = s_th_dn[sp] if s_th_dn[sp] < d_lim else d_lim
+
+            n_sp = sp + 1
+            if n_sp >= 127:
+                return _np.int64(-2), nodes, _np.int32(-1)
+            s_us[n_sp] = c_us_stack[sp, best_k]
+            s_them[n_sp] = c_them_stack[sp, best_k]
+            s_ep[n_sp] = c_ep_stack[sp, best_k]
+            s_kind[n_sp] = _np.int8(1 - kind)
+            s_th_pn[n_sp] = child_th_pn
+            s_th_dn[n_sp] = child_th_dn
+            s_num[n_sp] = -1
+            s_best_idx[n_sp] = -1
+            sp = n_sp
+
+        return _np.int64(-2), nodes, _np.int32(-1)
 
     @_njit(nogil=True, cache=True)
     def _NB_SEARCH_ITER(
@@ -2542,23 +3770,33 @@ if _njit is not None:
         root_alpha,
         root_beta,
         discount,
-        is_2layer,
+        model_kind,
         W_h,
         b_h,
+        W_hT,
         W_h2,
         b_h2,
         W_o,
         b_o,
+        W_hT_f32,
+        b_h_f32,
+        W_o_f32,
         tt_keys,
+        tt_depths,
         tt_flags,
         tt_values,
         tt_moves,
-        hint_keys,
-        hint_moves,
+        leaf_keys,
+        leaf_vals,
+        history,
         control,
         moves_stack,
         scratch_feats,
         scratch_h1,
+        scratch_acc,
+        scratch_acc_f32,
+        acc_us_stack,
+        acc_opp_stack,
         f_us,
         f_them,
         f_ep,
@@ -2577,8 +3815,12 @@ if _njit is not None:
         f_tt_index,
         f_storable,
         f_proven_lb,
+        f_is_null,
+        node_tick,
     ):
-        mask = _NB_U64(tt_keys.shape[0] - 1)
+        """Iterative alpha-beta search with 2-tier TT, leaf cache, PVS, history."""
+        tt_mask = _NB_U64((tt_keys.shape[0] >> 1) - 1)
+        leaf_mask = _NB_U64(leaf_keys.shape[0] - 1)
         is_undisc = discount == 1.0
         half_gap = 0.5 * (1.0 - discount)
         f_us[0] = root_us
@@ -2587,16 +3829,26 @@ if _njit is not None:
         f_depth[0] = root_depth
         f_alpha[0] = root_alpha
         f_beta[0] = root_beta
+        f_is_null[0] = _np.int8(0)
+        if model_kind == 2:
+            _NB_ACC_INIT(
+                root_us, root_them, W_hT_f32, b_h_f32,
+                acc_us_stack[0], acc_opp_stack[0],
+            )
         sp = 0
         have_child = False
         child_value = 0.0
+        ticks = node_tick[0]
         while True:
-            if control[0] != 0.0:
-                return -1.0
             if not have_child:
+                ticks += 1
+                if (ticks & 1023) == 0 and control[0] != 0.0:
+                    node_tick[0] = ticks
+                    return -1.0
                 us = f_us[sp]
                 them = f_them[sp]
                 ep = _NB_CANONICAL_EP(f_ep[sp], us)
+                f_ep[sp] = ep
                 depth = f_depth[sp]
                 alpha = f_alpha[sp]
                 beta = f_beta[sp]
@@ -2627,78 +3879,91 @@ if _njit is not None:
                     and beta_orig <= 1.0
                     and alpha_orig < beta_orig
                 )
-                tt_key = _NB_TT_KEY(us, them, ep, depth, discount)
-                tt_index = _np.int64(tt_key & mask)
+                tt_key = _NB_U64_0
+                tt_index = _np.int64(0)
                 tt_move_code = _np.int32(-1)
-                if not immediate and tt_keys[tt_index] == tt_key:
-                    tt_move_code = tt_moves[tt_index]
-                    tt_flag = tt_flags[tt_index]
-                    tt_value = tt_values[tt_index]
-                    if tt_flag == _np.int8(0):
-                        result = tt_value
-                        immediate = True
-                    elif tt_flag == _np.int8(1):
-                        if tt_value >= beta:
-                            result = tt_value
-                            immediate = True
-                        elif tt_value > alpha:
-                            alpha = tt_value
-                    else:
-                        if tt_value <= alpha:
-                            result = tt_value
-                            immediate = True
-                        elif tt_value < beta:
-                            beta = tt_value
-                hint_key = _NB_TT_KEY(us, them, ep, 0, discount)
-                hint_index = _np.int64(hint_key & mask)
-                hint_move_code = _np.int32(-1)
-                if not immediate and hint_keys[hint_index] == hint_key:
-                    hint_move_code = hint_moves[hint_index]
+                if not immediate:
+                    tt_key = _NB_STATE_HASH_NZ(us, them, ep)
+                    bucket = _np.int64(tt_key & tt_mask) << 1
+                    tt_index = bucket
+                    if depth > 0:
+                        for slot in range(2):
+                            idx = bucket + slot
+                            if tt_keys[idx] == tt_key:
+                                if tt_move_code < _np.int32(0):
+                                    tt_move_code = tt_moves[idx]
+                                if tt_depths[idx] >= depth:
+                                    tt_flag = tt_flags[idx]
+                                    tt_value = tt_values[idx]
+                                    if tt_flag == _np.int8(0):
+                                        result = tt_value
+                                        immediate = True
+                                    elif tt_flag == _np.int8(1):
+                                        if tt_value >= beta:
+                                            result = tt_value
+                                            immediate = True
+                                        elif tt_value > alpha:
+                                            alpha = tt_value
+                                    else:
+                                        if tt_value <= alpha:
+                                            result = tt_value
+                                            immediate = True
+                                        elif tt_value < beta:
+                                            beta = tt_value
+                                    break
                 proven_lb = 0.0
                 if not immediate:
-                    win_plies = _NB_UNSTOPPABLE_WIN_PLIES(us, them)
-                    if win_plies == 1:
-                        if discount == 1.0:
+                    win_plies = _NB_SOUND_MULTI_WIN_PLIES(us, them)
+                    if win_plies > 0:
+                        if is_undisc:
                             result = _NEXTAFTER_1
                             immediate = True
                         else:
-                            exponent = win_plies - 1 if win_plies > 1 else 0
-                            proven_lb = 0.5 * (1.0 + discount**exponent)
-                            if proven_lb >= beta:
-                                result = proven_lb
+                            pv = 0.5 * (1.0 + discount ** (win_plies - 1))
+                            if pv > _NEXTAFTER_1:
+                                pv = _NEXTAFTER_1
+                            if win_plies == 3:
+                                result = pv
                                 immediate = True
-                            elif proven_lb > alpha:
-                                alpha = proven_lb
+                            else:
+                                proven_lb = pv
+                                if proven_lb >= beta:
+                                    result = proven_lb
+                                    immediate = True
+                                elif proven_lb > alpha:
+                                    alpha = proven_lb
                 if not immediate and depth <= 0:
-                    if not _NB_HAS_LEGAL_MOVE(us, them, ep):
-                        result = 0.5
+                    li = _np.int64(tt_key & leaf_mask)
+                    if leaf_keys[li] == tt_key:
+                        raw = leaf_vals[li]
                     else:
                         _NB_FILL_FEATURES(us, them, ep, scratch_feats)
-                        if is_2layer:
+                        if model_kind == 2:
+                            raw = _NB_HYBRID_SCRELU_FROM_ACC(
+                                acc_us_stack[sp], scratch_feats,
+                                W_hT_f32, W_o_f32, b_o,
+                                scratch_acc_f32,
+                            )
+                        elif model_kind == 1:
                             raw = _NB_MLP2_PREDICT(
                                 scratch_feats, scratch_h1,
                                 W_h, b_h, W_h2, b_h2, W_o, b_o,
                             )
                         else:
-                            raw = _NB_MLP1_PREDICT(
-                                scratch_feats, W_h, b_h, W_o, b_o
+                            raw = _NB_MLP1_PREDICT_FAST(
+                                scratch_feats, W_hT, b_h, W_o, b_o, scratch_acc
                             )
                         if raw < 1e-12:
                             raw = 1e-12
                         elif raw > _NEXTAFTER_1:
                             raw = _NEXTAFTER_1
-                        if proven_lb > raw:
-                            result = proven_lb
-                        else:
-                            if storable:
-                                tt_keys[tt_index] = tt_key
-                                tt_flags[tt_index] = _np.int8(0)
-                                tt_values[tt_index] = raw
-                                tt_moves[tt_index] = _np.int32(-1)
-                            result = raw
+                        leaf_keys[li] = tt_key
+                        leaf_vals[li] = raw
+                    result = proven_lb if proven_lb > raw else raw
                     immediate = True
                 if immediate:
                     if sp == 0:
+                        node_tick[0] = ticks
                         return result
                     sp -= 1
                     child_value = result
@@ -2709,16 +3974,15 @@ if _njit is not None:
                 if num_moves == 0:
                     result = 0.5
                     if sp == 0:
+                        node_tick[0] = ticks
                         return result
                     sp -= 1
                     child_value = result
                     have_child = True
                     continue
-                move_code = tt_move_code
-                if move_code < _np.int32(0):
-                    move_code = hint_move_code
-                if move_code >= _np.int32(0):
-                    code = int(move_code)
+                ordered_start = 0
+                if tt_move_code >= _np.int32(0):
+                    code = int(tt_move_code)
                     target_from = _NB_U64_1 << _NB_U64(code & 63)
                     target_to = _NB_U64_1 << _NB_U64((code >> 6) & 63)
                     target_flags = _NB_U64((code >> 12) & 7)
@@ -2735,7 +3999,42 @@ if _njit is not None:
                                         reorder_idx, col
                                     ]
                                     moves_buf[reorder_idx, col] = tmp
+                            ordered_start = 1
                             break
+                if ordered_start < num_moves - 1:
+                    q_start = ordered_start
+                    while q_start < num_moves:
+                        if (
+                            moves_buf[q_start, 2] & _NB_U64(5)
+                        ) != _NB_U64_0 or (
+                            moves_buf[q_start, 1] & _NB_RANK_8
+                        ) != _NB_U64_0:
+                            q_start += 1
+                        else:
+                            break
+                    if q_start < num_moves - 1:
+                        for i in range(q_start + 1, num_moves):
+                            fbi = moves_buf[i, 0]
+                            tbi = moves_buf[i, 1]
+                            fli = moves_buf[i, 2]
+                            si = history[
+                                (_NB_MSB64(fbi) << 6) | _NB_MSB64(tbi)
+                            ]
+                            j = i - 1
+                            while j >= q_start:
+                                sj = history[
+                                    (_NB_MSB64(moves_buf[j, 0]) << 6)
+                                    | _NB_MSB64(moves_buf[j, 1])
+                                ]
+                                if sj >= si:
+                                    break
+                                moves_buf[j + 1, 0] = moves_buf[j, 0]
+                                moves_buf[j + 1, 1] = moves_buf[j, 1]
+                                moves_buf[j + 1, 2] = moves_buf[j, 2]
+                                j -= 1
+                            moves_buf[j + 1, 0] = fbi
+                            moves_buf[j + 1, 1] = tbi
+                            moves_buf[j + 1, 2] = fli
                 f_alpha[sp] = alpha
                 f_beta[sp] = beta
                 f_alpha_orig[sp] = alpha_orig
@@ -2750,13 +4049,18 @@ if _njit is not None:
                 f_tt_index[sp] = tt_index
                 f_storable[sp] = storable
                 f_proven_lb[sp] = proven_lb
-                # Descend into the first child.
+                f_is_null[sp] = _np.int8(0)
                 from_bit = moves_buf[0, 0]
                 to_bit = moves_buf[0, 1]
                 flags = moves_buf[0, 2]
                 c_us, c_them, c_ep = _NB_APPLY_MOVE(
                     us, them, ep, from_bit, to_bit, flags
                 )
+                if model_kind == 2:
+                    _NB_ACC_UPDATE(
+                        sp, from_bit, to_bit, flags, W_hT_f32,
+                        acc_us_stack, acc_opp_stack,
+                    )
                 low, high = _NB_CHILD_WINDOW(alpha, beta, discount)
                 sp += 1
                 f_us[sp] = c_us
@@ -2767,10 +4071,13 @@ if _njit is not None:
                 f_beta[sp] = high
                 have_child = False
                 continue
-            # A child search returned: fold its value into the parent frame ``sp``.
+
+            if child_value < 0.0:
+                node_tick[0] = ticks
+                return -1.0
             us = f_us[sp]
             them = f_them[sp]
-            ep = _NB_CANONICAL_EP(f_ep[sp], us)
+            ep = f_ep[sp]
             depth = f_depth[sp]
             alpha = f_alpha[sp]
             beta = f_beta[sp]
@@ -2779,12 +4086,7 @@ if _njit is not None:
             from_bit = moves_buf[k, 0]
             to_bit = moves_buf[k, 1]
             flags = moves_buf[k, 2]
-            c_us, c_them, c_ep = _NB_APPLY_MOVE(
-                us, them, ep, from_bit, to_bit, flags
-            )
-            if child_value < 0.0:
-                return -1.0
-            if not _NB_HAS_LEGAL_MOVE(c_us, c_them, c_ep):
+            if child_value == 0.5:
                 value = 0.5
             else:
                 value = (
@@ -2794,6 +4096,22 @@ if _njit is not None:
                 )
                 if value > _NEXTAFTER_1:
                     value = _NEXTAFTER_1
+            if f_is_null[sp] != 0:
+                f_is_null[sp] = _np.int8(0)
+                if alpha < value < beta:
+                    c_us, c_them, c_ep = _NB_APPLY_MOVE(
+                        us, them, ep, from_bit, to_bit, flags
+                    )
+                    low, high = _NB_CHILD_WINDOW(alpha, beta, discount)
+                    sp += 1
+                    f_us[sp] = c_us
+                    f_them[sp] = c_them
+                    f_ep[sp] = c_ep
+                    f_depth[sp] = depth - 1
+                    f_alpha[sp] = low
+                    f_beta[sp] = high
+                    have_child = False
+                    continue
             best = f_best[sp]
             if value > best:
                 best = value
@@ -2806,7 +4124,30 @@ if _njit is not None:
                 f_alpha[sp] = alpha
             num_moves = f_num_moves[sp]
             next_idx = k + 1
-            if alpha >= beta or best >= 1.0 or next_idx >= num_moves:
+            cutoff = alpha >= beta or best >= 1.0
+            if cutoff or next_idx >= num_moves:
+                if (
+                    cutoff
+                    and (flags & _NB_U64(5)) == _NB_U64_0
+                    and (to_bit & _NB_RANK_8) == _NB_U64_0
+                ):
+                    bonus = depth * depth
+                    if bonus > 4096:
+                        bonus = 4096
+                    hidx = (_NB_MSB64(from_bit) << 6) | _NB_MSB64(to_bit)
+                    history[hidx] += bonus - (history[hidx] * bonus) // 16384
+                    for pi in range(k):
+                        pfl = moves_buf[pi, 2]
+                        ptb = moves_buf[pi, 1]
+                        if (pfl & _NB_U64(5)) == _NB_U64_0 and (
+                            ptb & _NB_RANK_8
+                        ) == _NB_U64_0:
+                            pidx = (
+                                _NB_MSB64(moves_buf[pi, 0]) << 6
+                            ) | _NB_MSB64(ptb)
+                            history[pidx] += (
+                                -bonus - (history[pidx] * bonus) // 16384
+                            )
                 proof_clamped = False
                 proven_lb = f_proven_lb[sp]
                 if proven_lb > best:
@@ -2823,22 +4164,44 @@ if _njit is not None:
                         tt_flag = _np.int8(1)
                     else:
                         tt_flag = _np.int8(0)
-                    tt_index = f_tt_index[sp]
-                    tt_keys[tt_index] = f_tt_key[sp]
-                    tt_flags[tt_index] = tt_flag
-                    tt_values[tt_index] = best
-                    best_from = f_best_from[sp]
-                    best_to = f_best_to[sp]
-                    best_flags = f_best_flags[sp]
                     move_code_out = _NB_ENCODE_MOVE(
-                        best_from, best_to, best_flags
+                        f_best_from[sp], f_best_to[sp], f_best_flags[sp]
                     )
-                    tt_moves[tt_index] = move_code_out
-                    hint_key = _NB_TT_KEY(us, them, ep, 0, discount)
-                    hint_index = _np.int64(hint_key & mask)
-                    hint_keys[hint_index] = hint_key
-                    hint_moves[hint_index] = move_code_out
+                    tt_key = f_tt_key[sp]
+                    s0 = f_tt_index[sp]
+                    s1 = s0 + 1
+                    d8 = _np.int8(depth if depth <= 127 else 127)
+                    if tt_keys[s0] == tt_key:
+                        if d8 > tt_depths[s0] or (
+                            d8 == tt_depths[s0]
+                            and (
+                                tt_flag == _np.int8(0)
+                                or tt_flags[s0] != _np.int8(0)
+                            )
+                        ):
+                            tt_depths[s0] = d8
+                            tt_flags[s0] = tt_flag
+                            tt_values[s0] = best
+                            tt_moves[s0] = move_code_out
+                    elif tt_keys[s0] == _NB_U64_0 or d8 >= tt_depths[s0]:
+                        tt_keys[s1] = tt_keys[s0]
+                        tt_depths[s1] = tt_depths[s0]
+                        tt_flags[s1] = tt_flags[s0]
+                        tt_values[s1] = tt_values[s0]
+                        tt_moves[s1] = tt_moves[s0]
+                        tt_keys[s0] = tt_key
+                        tt_depths[s0] = d8
+                        tt_flags[s0] = tt_flag
+                        tt_values[s0] = best
+                        tt_moves[s0] = move_code_out
+                    else:
+                        tt_keys[s1] = tt_key
+                        tt_depths[s1] = d8
+                        tt_flags[s1] = tt_flag
+                        tt_values[s1] = best
+                        tt_moves[s1] = move_code_out
                 if sp == 0:
+                    node_tick[0] = ticks
                     return best
                 sp -= 1
                 child_value = best
@@ -2851,7 +4214,20 @@ if _njit is not None:
             c_us, c_them, c_ep = _NB_APPLY_MOVE(
                 us, them, ep, from_bit, to_bit, flags
             )
-            low, high = _NB_CHILD_WINDOW(alpha, beta, discount)
+            if model_kind == 2:
+                _NB_ACC_UPDATE(
+                    sp, from_bit, to_bit, flags, W_hT_f32,
+                    acc_us_stack, acc_opp_stack,
+                )
+            edge = alpha + 1e-12
+            if edge > 1.0:
+                edge = 1.0
+            if edge > alpha and edge < beta:
+                low, high = _NB_CHILD_WINDOW(alpha, edge, discount)
+                f_is_null[sp] = _np.int8(1)
+            else:
+                low, high = _NB_CHILD_WINDOW(alpha, beta, discount)
+                f_is_null[sp] = _np.int8(0)
             sp += 1
             f_us[sp] = c_us
             f_them[sp] = c_them
@@ -2861,7 +4237,6 @@ if _njit is not None:
             f_beta[sp] = high
             have_child = False
 
-
     @_njit(nogil=True, cache=True)
     def _NB_CHOOSE_PLAY(
         us,
@@ -2869,24 +4244,35 @@ if _njit is not None:
         ep,
         max_depth,
         discount,
-        is_2layer,
+        model_kind,
         W_h,
         b_h,
+        W_hT,
         W_h2,
         b_h2,
         W_o,
         b_o,
+        W_hT_f32,
+        b_h_f32,
+        W_o_f32,
         tt_keys,
+        tt_depths,
         tt_flags,
         tt_values,
         tt_moves,
-        hint_keys,
-        hint_moves,
+        leaf_keys,
+        leaf_vals,
+        history,
         control,
         moves_stack,
         tmp_feats,
         scratch_h1,
+        scratch_acc,
+        scratch_acc_f32,
+        acc_us_stack,
+        acc_opp_stack,
     ):
+        """Iterative-deepening PVS + aspiration search returning best move."""
         moves_buf = moves_stack[0]
         num_moves = _NB_GEN_ORDERED(us, them, ep, moves_buf)
         if num_moves == 0:
@@ -2897,6 +4283,7 @@ if _njit is not None:
         completed = _np.int64(0)
         if control[0] != 0.0:
             return best_from, best_to, best_flags, True, completed
+        history >>= 1
         max_stack = moves_stack.shape[0]
         f_us = _np.empty(max_stack, dtype=_np.uint64)
         f_them = _np.empty(max_stack, dtype=_np.uint64)
@@ -2916,66 +4303,169 @@ if _njit is not None:
         f_tt_index = _np.empty(max_stack, dtype=_np.int64)
         f_storable = _np.empty(max_stack, dtype=_np.int8)
         f_proven_lb = _np.empty(max_stack, dtype=_np.float64)
+        f_is_null = _np.empty(max_stack, dtype=_np.int8)
+        node_tick = _np.zeros(1, dtype=_np.int64)
         is_undisc = discount == 1.0
         half_gap = 0.5 * (1.0 - discount)
         remaining_bound = _NB_REMAINING_BOUND(us, them)
+        prev_score = 0.5
         for depth in range(1, max_depth + 1):
             if control[0] != 0.0:
                 break
-            alpha = 0.0
+            if depth >= 3:
+                delta = 0.06
+                asp_low = prev_score - delta
+                asp_high = prev_score + delta
+                if asp_low < 0.0:
+                    asp_low = 0.0
+                if asp_high > 1.0:
+                    asp_high = 1.0
+            else:
+                delta = 1.0
+                asp_low = 0.0
+                asp_high = 1.0
+            aborted = False
             local_best = 0
             local_value = -1.0
-            aborted = False
-            for k in range(num_moves):
-                if control[0] != 0.0:
-                    aborted = True
-                    break
-                from_bit = moves_buf[k, 0]
-                to_bit = moves_buf[k, 1]
-                flags = moves_buf[k, 2]
-                if to_bit & _NB_RANK_8:
-                    value = 1.0
-                else:
-                    c_us, c_them, c_ep = _NB_APPLY_MOVE(
-                        us, them, ep, from_bit, to_bit, flags
-                    )
-                    low, high = _NB_CHILD_WINDOW(alpha, 1.0, discount)
-                    opponent = _NB_SEARCH_ITER(
-                        c_us, c_them, c_ep, depth - 1, low, high, discount,
-                        is_2layer, W_h, b_h, W_h2, b_h2, W_o, b_o,
-                        tt_keys, tt_flags, tt_values, tt_moves,
-                        hint_keys, hint_moves, control,
-                        moves_stack, tmp_feats, scratch_h1,
-                        f_us, f_them, f_ep, f_depth, f_alpha, f_beta,
-                        f_alpha_orig, f_beta_orig, f_best, f_best_from,
-                        f_best_to, f_best_flags, f_num_moves, f_move_idx,
-                        f_tt_key, f_tt_index, f_storable, f_proven_lb,
-                    )
-                    if opponent < 0.0:
+            while True:
+                alpha = asp_low
+                beta = asp_high
+                local_best = 0
+                local_value = -1.0
+                for k in range(num_moves):
+                    if control[0] != 0.0:
                         aborted = True
                         break
-                    if not _NB_HAS_LEGAL_MOVE(c_us, c_them, c_ep):
-                        value = 0.5
+                    from_bit = moves_buf[k, 0]
+                    to_bit = moves_buf[k, 1]
+                    flags = moves_buf[k, 2]
+                    if to_bit & _NB_RANK_8:
+                        value = 1.0
                     else:
-                        value = (
-                            1.0 - opponent
-                            if is_undisc
-                            else half_gap + discount * (1.0 - opponent)
+                        c_us, c_them, c_ep = _NB_APPLY_MOVE(
+                            us, them, ep, from_bit, to_bit, flags
                         )
-                        if value > _NEXTAFTER_1:
-                            value = _NEXTAFTER_1
-                if value > local_value:
-                    local_value = value
-                    local_best = k
-                if value > alpha:
-                    alpha = value
-                if alpha >= 1.0:
+                        if k == 0:
+                            low, high = _NB_CHILD_WINDOW(alpha, beta, discount)
+                            opponent = _NB_SEARCH_ITER(
+                                c_us, c_them, c_ep, depth - 1, low, high,
+                                discount, model_kind, W_h, b_h, W_hT,
+                                W_h2, b_h2, W_o, b_o,
+                                W_hT_f32, b_h_f32, W_o_f32,
+                                tt_keys, tt_depths, tt_flags, tt_values,
+                                tt_moves, leaf_keys, leaf_vals, history,
+                                control, moves_stack, tmp_feats, scratch_h1,
+                                scratch_acc, scratch_acc_f32,
+                                acc_us_stack, acc_opp_stack,
+                                f_us, f_them, f_ep, f_depth, f_alpha, f_beta,
+                                f_alpha_orig, f_beta_orig, f_best,
+                                f_best_from, f_best_to, f_best_flags,
+                                f_num_moves, f_move_idx, f_tt_key, f_tt_index,
+                                f_storable, f_proven_lb, f_is_null, node_tick,
+                            )
+                        else:
+                            edge = alpha + 1e-12
+                            if edge > beta:
+                                edge = beta
+                            low, high = _NB_CHILD_WINDOW(alpha, edge, discount)
+                            opponent = _NB_SEARCH_ITER(
+                                c_us, c_them, c_ep, depth - 1, low, high,
+                                discount, model_kind, W_h, b_h, W_hT,
+                                W_h2, b_h2, W_o, b_o,
+                                W_hT_f32, b_h_f32, W_o_f32,
+                                tt_keys, tt_depths, tt_flags, tt_values,
+                                tt_moves, leaf_keys, leaf_vals, history,
+                                control, moves_stack, tmp_feats, scratch_h1,
+                                scratch_acc, scratch_acc_f32,
+                                acc_us_stack, acc_opp_stack,
+                                f_us, f_them, f_ep, f_depth, f_alpha, f_beta,
+                                f_alpha_orig, f_beta_orig, f_best,
+                                f_best_from, f_best_to, f_best_flags,
+                                f_num_moves, f_move_idx, f_tt_key, f_tt_index,
+                                f_storable, f_proven_lb, f_is_null, node_tick,
+                            )
+                            if opponent >= 0.0:
+                                v_probe = (
+                                    0.5
+                                    if opponent == 0.5
+                                    else (
+                                        1.0 - opponent
+                                        if is_undisc
+                                        else half_gap
+                                        + discount * (1.0 - opponent)
+                                    )
+                                )
+                                if v_probe > alpha and v_probe < beta:
+                                    low, high = _NB_CHILD_WINDOW(
+                                        alpha, beta, discount
+                                    )
+                                    opponent = _NB_SEARCH_ITER(
+                                        c_us, c_them, c_ep, depth - 1, low,
+                                        high, discount, model_kind, W_h, b_h,
+                                        W_hT, W_h2, b_h2, W_o, b_o,
+                                        W_hT_f32, b_h_f32, W_o_f32,
+                                        tt_keys, tt_depths, tt_flags,
+                                        tt_values, tt_moves, leaf_keys,
+                                        leaf_vals, history, control,
+                                        moves_stack, tmp_feats, scratch_h1,
+                                        scratch_acc, scratch_acc_f32,
+                                        acc_us_stack, acc_opp_stack,
+                                        f_us, f_them, f_ep, f_depth, f_alpha,
+                                        f_beta, f_alpha_orig, f_beta_orig,
+                                        f_best, f_best_from, f_best_to,
+                                        f_best_flags, f_num_moves, f_move_idx,
+                                        f_tt_key, f_tt_index, f_storable,
+                                        f_proven_lb, f_is_null, node_tick,
+                                    )
+                        if opponent < 0.0:
+                            aborted = True
+                            break
+                        if opponent == 0.5:
+                            value = 0.5
+                        else:
+                            value = (
+                                1.0 - opponent
+                                if is_undisc
+                                else half_gap + discount * (1.0 - opponent)
+                            )
+                            if value > _NEXTAFTER_1:
+                                value = _NEXTAFTER_1
+                    if value > local_value:
+                        local_value = value
+                        local_best = k
+                    if value > alpha:
+                        alpha = value
+                    if alpha >= beta or alpha >= 1.0:
+                        break
+                if aborted:
                     break
+                if asp_low > 0.0 and local_value <= asp_low:
+                    delta *= 2.5
+                    if delta > 0.4:
+                        asp_low = 0.0
+                        asp_high = 1.0
+                    else:
+                        asp_low = prev_score - delta
+                        if asp_low < 0.0:
+                            asp_low = 0.0
+                    continue
+                if asp_high < 1.0 and local_value >= asp_high:
+                    delta *= 2.5
+                    if delta > 0.4:
+                        asp_low = 0.0
+                        asp_high = 1.0
+                    else:
+                        asp_high = prev_score + delta
+                        if asp_high > 1.0:
+                            asp_high = 1.0
+                    continue
+                break
             if aborted:
                 break
             best_from = moves_buf[local_best, 0]
             best_to = moves_buf[local_best, 1]
             best_flags = moves_buf[local_best, 2]
+            prev_score = local_value
             completed = _np.int64(depth)
             if local_value >= 1.0 or depth >= remaining_bound:
                 break
@@ -2986,6 +4476,129 @@ if _njit is not None:
                     moves_buf[local_best, col] = tmp
         return best_from, best_to, best_flags, True, completed
 
+    @_njit(nogil=True, cache=True)
+    def _NB_SCORE_PLAY(
+        us,
+        them,
+        ep,
+        max_depth,
+        discount,
+        model_kind,
+        W_h,
+        b_h,
+        W_hT,
+        W_h2,
+        b_h2,
+        W_o,
+        b_o,
+        W_hT_f32,
+        b_h_f32,
+        W_o_f32,
+        tt_keys,
+        tt_depths,
+        tt_flags,
+        tt_values,
+        tt_moves,
+        leaf_keys,
+        leaf_vals,
+        history,
+        control,
+        moves_stack,
+        tmp_feats,
+        scratch_h1,
+        scratch_acc,
+        scratch_acc_f32,
+        acc_us_stack,
+        acc_opp_stack,
+    ):
+        """Return ``(score, completed_depth)`` using iterative deepening."""
+        max_stack = moves_stack.shape[0]
+        f_us = _np.empty(max_stack, dtype=_np.uint64)
+        f_them = _np.empty(max_stack, dtype=_np.uint64)
+        f_ep = _np.empty(max_stack, dtype=_np.uint64)
+        f_depth = _np.empty(max_stack, dtype=_np.int64)
+        f_alpha = _np.empty(max_stack, dtype=_np.float64)
+        f_beta = _np.empty(max_stack, dtype=_np.float64)
+        f_alpha_orig = _np.empty(max_stack, dtype=_np.float64)
+        f_beta_orig = _np.empty(max_stack, dtype=_np.float64)
+        f_best = _np.empty(max_stack, dtype=_np.float64)
+        f_best_from = _np.empty(max_stack, dtype=_np.uint64)
+        f_best_to = _np.empty(max_stack, dtype=_np.uint64)
+        f_best_flags = _np.empty(max_stack, dtype=_np.uint64)
+        f_num_moves = _np.empty(max_stack, dtype=_np.int64)
+        f_move_idx = _np.empty(max_stack, dtype=_np.int64)
+        f_tt_key = _np.empty(max_stack, dtype=_np.uint64)
+        f_tt_index = _np.empty(max_stack, dtype=_np.int64)
+        f_storable = _np.empty(max_stack, dtype=_np.int8)
+        f_proven_lb = _np.empty(max_stack, dtype=_np.float64)
+        f_is_null = _np.empty(max_stack, dtype=_np.int8)
+        node_tick = _np.zeros(1, dtype=_np.int64)
+        remaining_bound = _NB_REMAINING_BOUND(us, them)
+        last_score = 0.5
+        completed = _np.int64(0)
+        for depth in range(1, max_depth + 1):
+            if control[0] != 0.0:
+                break
+            if depth >= 3:
+                delta = 0.06
+                low = last_score - delta
+                high = last_score + delta
+                if low < 0.0:
+                    low = 0.0
+                if high > 1.0:
+                    high = 1.0
+            else:
+                delta = 1.0
+                low = 0.0
+                high = 1.0
+            aborted = False
+            score = -1.0
+            while True:
+                score = _NB_SEARCH_ITER(
+                    us, them, ep, depth, low, high, discount, model_kind,
+                    W_h, b_h, W_hT, W_h2, b_h2, W_o, b_o,
+                    W_hT_f32, b_h_f32, W_o_f32,
+                    tt_keys, tt_depths, tt_flags, tt_values, tt_moves,
+                    leaf_keys, leaf_vals, history, control, moves_stack,
+                    tmp_feats, scratch_h1, scratch_acc, scratch_acc_f32,
+                    acc_us_stack, acc_opp_stack,
+                    f_us, f_them, f_ep, f_depth, f_alpha, f_beta,
+                    f_alpha_orig, f_beta_orig, f_best, f_best_from,
+                    f_best_to, f_best_flags, f_num_moves, f_move_idx,
+                    f_tt_key, f_tt_index, f_storable, f_proven_lb,
+                    f_is_null, node_tick,
+                )
+                if score < 0.0:
+                    aborted = True
+                    break
+                if low > 0.0 and score <= low:
+                    delta *= 2.5
+                    if delta > 0.4:
+                        low = 0.0
+                        high = 1.0
+                    else:
+                        low = last_score - delta
+                        if low < 0.0:
+                            low = 0.0
+                    continue
+                if high < 1.0 and score >= high:
+                    delta *= 2.5
+                    if delta > 0.4:
+                        low = 0.0
+                        high = 1.0
+                    else:
+                        high = last_score + delta
+                        if high > 1.0:
+                            high = 1.0
+                    continue
+                break
+            if aborted:
+                break
+            last_score = score
+            completed = _np.int64(depth)
+            if depth >= remaining_bound or score >= 1.0 or score <= 0.0:
+                break
+        return last_score, completed
 
     class NumbaPlayBackend:
         """Persistent Numba tables and cancellation plumbing for one chooser."""
@@ -3011,40 +4624,98 @@ if _njit is not None:
                 valid_discount = False
             if not valid_discount:
                 raise ValueError("discount must be a finite number in (0, 1]")
+            is_hybrid = isinstance(model, HybridSCReLUNetwork)
             is_2layer = hasattr(model, "hidden2_weights")
-            if int(model.input_dim) != _NB_FEATURE_DIM:
+            expected_dim = HYBRID_FEATURE_DIM if is_hybrid else _NB_FEATURE_DIM
+            if int(model.input_dim) != expected_dim:
                 raise ValueError(
-                    f"expected {_NB_FEATURE_DIM} features, got {model.input_dim}"
+                    f"expected {expected_dim} features, got {model.input_dim}"
                 )
             self.model = model
             self.is_2layer = is_2layer
+            self.model_kind = _np.int8(
+                2 if is_hybrid else (1 if is_2layer else 0)
+            )
             self.discount = float(discount)
-            self.W_h = _np.asarray(model.hidden_weights, dtype=_np.float64)
-            self.b_h = _np.asarray(model.hidden_bias, dtype=_np.float64)
-            if is_2layer:
-                self.W_h2 = _np.asarray(model.hidden2_weights, dtype=_np.float64)
-                self.b_h2 = _np.asarray(model.hidden2_bias, dtype=_np.float64)
-            else:
+            h_dim = int(model.hidden_dim)
+            if is_hybrid:
+                self.W_h = _np.zeros((1, 1), dtype=_np.float64)
+                self.W_hT = _np.zeros((1, 1), dtype=_np.float64)
+                self.b_h = _np.zeros(1, dtype=_np.float64)
                 self.W_h2 = _np.zeros((1, 1), dtype=_np.float64)
                 self.b_h2 = _np.zeros(1, dtype=_np.float64)
-            self.W_o = _np.asarray(model.output_weights, dtype=_np.float64)
+                self.W_o = _np.zeros(1, dtype=_np.float64)
+                self.W_hT_f32 = _np.ascontiguousarray(
+                    _np.asarray(model.hidden_weights, dtype=_np.float32).T
+                )
+                self.b_h_f32 = _np.ascontiguousarray(
+                    _np.asarray(model.hidden_bias, dtype=_np.float32)
+                )
+                self.W_o_f32 = _np.ascontiguousarray(
+                    _np.asarray(model.output_weights, dtype=_np.float32)
+                )
+                if not (
+                    _np.all(_np.isfinite(self.W_hT_f32))
+                    and _np.all(_np.isfinite(self.b_h_f32))
+                    and _np.all(_np.isfinite(self.W_o_f32))
+                ):
+                    raise ValueError(
+                        "hybrid model weights must be finite in float32"
+                    )
+                self.scratch_h1 = _np.empty(1, dtype=_np.float64)
+                self.scratch_acc = _np.empty(1, dtype=_np.float64)
+                self.scratch_acc_f32 = _np.empty(h_dim, dtype=_np.float32)
+                self.acc_us_stack = _np.empty(
+                    (_NB_PLAY_STACK_DEPTH, h_dim), dtype=_np.float32
+                )
+                self.acc_opp_stack = _np.empty(
+                    (_NB_PLAY_STACK_DEPTH, h_dim), dtype=_np.float32
+                )
+            else:
+                self.W_h = _np.asarray(model.hidden_weights, dtype=_np.float64)
+                self.W_hT = _np.ascontiguousarray(
+                    self.W_h.T, dtype=_np.float64
+                )
+                self.b_h = _np.asarray(model.hidden_bias, dtype=_np.float64)
+                if is_2layer:
+                    self.W_h2 = _np.asarray(
+                        model.hidden2_weights, dtype=_np.float64
+                    )
+                    self.b_h2 = _np.asarray(
+                        model.hidden2_bias, dtype=_np.float64
+                    )
+                else:
+                    self.W_h2 = _np.zeros((1, 1), dtype=_np.float64)
+                    self.b_h2 = _np.zeros(1, dtype=_np.float64)
+                self.W_o = _np.asarray(model.output_weights, dtype=_np.float64)
+                self.W_hT_f32 = _np.zeros((1, 1), dtype=_np.float32)
+                self.b_h_f32 = _np.zeros(1, dtype=_np.float32)
+                self.W_o_f32 = _np.zeros(1, dtype=_np.float32)
+                self.scratch_h1 = _np.empty(h_dim, dtype=_np.float64)
+                self.scratch_acc = _np.empty(h_dim, dtype=_np.float64)
+                self.scratch_acc_f32 = _np.empty(1, dtype=_np.float32)
+                self.acc_us_stack = _np.empty((1, 1), dtype=_np.float32)
+                self.acc_opp_stack = _np.empty((1, 1), dtype=_np.float32)
             self.b_o = float(model.output_bias)
+            # 2-tier depth-independent TT (same total _NB_TT_SIZE slots).
             self.tt_keys = _np.zeros(_NB_TT_SIZE, dtype=_np.uint64)
+            self.tt_depths = _np.zeros(_NB_TT_SIZE, dtype=_np.int8)
             self.tt_flags = _np.zeros(_NB_TT_SIZE, dtype=_np.int8)
             self.tt_values = _np.zeros(_NB_TT_SIZE, dtype=_np.float64)
             self.tt_moves = _np.full(_NB_TT_SIZE, -1, dtype=_np.int32)
-            self.hint_keys = _np.zeros(_NB_TT_SIZE, dtype=_np.uint64)
-            self.hint_moves = _np.full(_NB_TT_SIZE, -1, dtype=_np.int32)
+            self.leaf_keys = _np.zeros(_NB_LEAF_CACHE_SIZE, dtype=_np.uint64)
+            self.leaf_vals = _np.zeros(_NB_LEAF_CACHE_SIZE, dtype=_np.float64)
+            self.history = _np.zeros(4096, dtype=_np.int32)
             self.moves_stack = _np.empty(
                 (_NB_PLAY_STACK_DEPTH, 64, 3), dtype=_np.uint64
             )
             self.tmp_feats = _np.empty(_NB_FEATURE_DIM, dtype=_np.float64)
-            self.scratch_h1 = _np.empty(
-                int(self.W_h.shape[0]), dtype=_np.float64
-            )
             self.last_completed_depth = 0
             self.last_exact_move = False
             self._exact_tt: tuple[object, ...] | None = None
+            self._exact_scratch: tuple[object, ...] | None = None
+            self._dfpn_tt: tuple[object, ...] | None = None
+            self._dfpn_scratch: tuple[object, ...] | None = None
             self.exact_ready = False
             self._exact_ready_event = threading.Event()
             self._warmup()
@@ -3069,23 +4740,33 @@ if _njit is not None:
                 _NB_U64(ep),
                 _np.int64(max_depth),
                 _np.float64(self.discount),
-                self.is_2layer,
+                self.model_kind,
                 self.W_h,
                 self.b_h,
+                self.W_hT,
                 self.W_h2,
                 self.b_h2,
                 self.W_o,
                 self.b_o,
+                self.W_hT_f32,
+                self.b_h_f32,
+                self.W_o_f32,
                 self.tt_keys,
+                self.tt_depths,
                 self.tt_flags,
                 self.tt_values,
                 self.tt_moves,
-                self.hint_keys,
-                self.hint_moves,
+                self.leaf_keys,
+                self.leaf_vals,
+                self.history,
                 control,
                 self.moves_stack,
                 self.tmp_feats,
                 self.scratch_h1,
+                self.scratch_acc,
+                self.scratch_acc_f32,
+                self.acc_us_stack,
+                self.acc_opp_stack,
             )
             completed_int = int(completed)
             self.last_completed_depth = completed_int
@@ -3093,56 +4774,124 @@ if _njit is not None:
                 return None, completed_int
             return (int(fb), int(tb), int(fl)), completed_int
 
+        def score_position(
+            self,
+            us: int,
+            them: int,
+            ep: int,
+            max_depth: int,
+            *,
+            control: object | None = None,
+        ) -> tuple[float, int]:
+            """Return ``(value, completed_depth)`` sharing this backend's TT."""
+            if (
+                isinstance(max_depth, bool)
+                or not isinstance(max_depth, int)
+                or max_depth <= 0
+            ):
+                raise ValueError("max_depth must be a positive integer")
+            control_arr = (
+                _np.zeros(1, dtype=_np.float64) if control is None else control
+            )
+            score, completed = _NB_SCORE_PLAY(
+                _NB_U64(us),
+                _NB_U64(them),
+                _NB_U64(ep),
+                _np.int64(min(max_depth, _NB_UNBOUNDED_DEPTH)),
+                _np.float64(self.discount),
+                self.model_kind,
+                self.W_h,
+                self.b_h,
+                self.W_hT,
+                self.W_h2,
+                self.b_h2,
+                self.W_o,
+                self.b_o,
+                self.W_hT_f32,
+                self.b_h_f32,
+                self.W_o_f32,
+                self.tt_keys,
+                self.tt_depths,
+                self.tt_flags,
+                self.tt_values,
+                self.tt_moves,
+                self.leaf_keys,
+                self.leaf_vals,
+                self.history,
+                control_arr,
+                self.moves_stack,
+                self.tmp_feats,
+                self.scratch_h1,
+                self.scratch_acc,
+                self.scratch_acc_f32,
+                self.acc_us_stack,
+                self.acc_opp_stack,
+            )
+            return float(score), int(completed)
+
         def _warmup(self) -> None:
             control = _np.zeros(1, dtype=_np.float64)
             control[0] = 1.0
             self._run_kernel(1 << 8, 1 << 47, 0, 1, control)
+            _NB_SCORE_PLAY(
+                _NB_U64(1 << 8),
+                _NB_U64(1 << 47),
+                _NB_U64(0),
+                _np.int64(1),
+                _np.float64(self.discount),
+                self.model_kind,
+                self.W_h,
+                self.b_h,
+                self.W_hT,
+                self.W_h2,
+                self.b_h2,
+                self.W_o,
+                self.b_o,
+                self.W_hT_f32,
+                self.b_h_f32,
+                self.W_o_f32,
+                self.tt_keys,
+                self.tt_depths,
+                self.tt_flags,
+                self.tt_values,
+                self.tt_moves,
+                self.leaf_keys,
+                self.leaf_vals,
+                self.history,
+                control,
+                self.moves_stack,
+                self.tmp_feats,
+                self.scratch_h1,
+                self.scratch_acc,
+                self.scratch_acc_f32,
+                self.acc_us_stack,
+                self.acc_opp_stack,
+            )
 
-        def _warmup_exact(self) -> None:
-            """Compile the uncached recursive exact solver off the hot path."""
-            try:
-                zeros_u = _np.zeros(1, dtype=_np.uint64)
-                zeros_f = _np.zeros(1, dtype=_np.int8)
-                neg_m = _np.full(1, -1, dtype=_np.int32)
-                counter = _np.zeros(1, dtype=_np.int64)
-                warm_control = _np.zeros(1, dtype=_np.float64)
-                _NB_EXACT_WIN(
-                    _NB_U64(1 << 8),
-                    _NB_U64(1 << 47),
-                    _NB_U64(0),
-                    zeros_u,
-                    zeros_u,
-                    zeros_u,
-                    zeros_u,
-                    zeros_f,
-                    neg_m,
-                    counter,
-                    True,
-                    warm_control,
+        def _ensure_exact_scratch(self) -> tuple[object, ...]:
+            if self._exact_scratch is None:
+                st = _NB_PLAY_STACK_DEPTH
+                self._exact_scratch = (
+                    _np.empty((st, 64, 3), dtype=_np.uint64),
+                    _np.empty((st, 64), dtype=_np.int32),
+                    _np.full((st, 2), -1, dtype=_np.int32),
+                    _np.zeros(4096, dtype=_np.int32),
+                    _np.empty(st, dtype=_np.uint64),
+                    _np.empty(st, dtype=_np.uint64),
+                    _np.empty(st, dtype=_np.uint64),
+                    _np.empty(st, dtype=_np.int64),
+                    _np.empty(st, dtype=_np.int64),
+                    _np.empty(st, dtype=_np.int64),
+                    _np.empty(st, dtype=_np.int8),
+                    _np.empty(st, dtype=_np.int32),
+                    _np.empty(st, dtype=_np.int32),
                 )
-                _NB_LOOKUP_MOVE(
-                    _NB_U64(1 << 8),
-                    _NB_U64(1 << 47),
-                    _NB_U64(0),
-                    zeros_u,
-                    zeros_u,
-                    zeros_u,
-                    zeros_u,
-                    zeros_f,
-                    neg_m,
-                )
-            except Exception:
-                traceback.print_exc(file=sys.stderr)
-            else:
-                self.exact_ready = True
-            finally:
-                self._exact_ready_event.set()
+            return self._exact_scratch
 
         def _ensure_exact_tt(self) -> tuple[object, ...]:
             if self._exact_tt is None:
-                size = 1 << 20
+                size = _NB_EXACT_TT_SIZE
                 self._exact_tt = (
-                    _np.zeros(size, dtype=_np.uint64),
                     _np.zeros(size, dtype=_np.uint64),
                     _np.zeros(size, dtype=_np.uint64),
                     _np.zeros(size, dtype=_np.uint64),
@@ -3150,6 +4899,215 @@ if _njit is not None:
                     _np.full(size, -1, dtype=_np.int32),
                 )
             return self._exact_tt
+
+        def _ensure_dfpn_scratch(self) -> tuple[object, ...]:
+            if self._dfpn_scratch is None:
+                st = _NB_PLAY_STACK_DEPTH
+                self._dfpn_scratch = (
+                    _np.empty((st, 64, 3), dtype=_np.uint64),
+                    _np.empty((st, 64), dtype=_np.int32),
+                    _np.empty((st, 64), dtype=_np.int32),
+                    _np.empty((st, 64), dtype=_np.uint64),
+                    _np.empty((st, 64), dtype=_np.uint64),
+                    _np.empty((st, 64), dtype=_np.uint64),
+                    _np.empty(st, dtype=_np.uint64),
+                    _np.empty(st, dtype=_np.uint64),
+                    _np.empty(st, dtype=_np.uint64),
+                    _np.empty(st, dtype=_np.int8),
+                    _np.empty(st, dtype=_np.int32),
+                    _np.empty(st, dtype=_np.int32),
+                    _np.empty(st, dtype=_np.int64),
+                    _np.empty(st, dtype=_np.int64),
+                )
+            return self._dfpn_scratch
+
+        def _ensure_dfpn_tt(self) -> tuple[object, ...]:
+            if self._dfpn_tt is None:
+                size = _NB_EXACT_TT_SIZE
+                self._dfpn_tt = (
+                    _np.zeros(size, dtype=_np.uint64),
+                    _np.zeros(size, dtype=_np.uint64),
+                    _np.zeros(size, dtype=_np.uint64),
+                    _np.ones(size, dtype=_np.int32),
+                    _np.ones(size, dtype=_np.int32),
+                    _np.ones(size, dtype=_np.int32),
+                    _np.ones(size, dtype=_np.int32),
+                    _np.zeros(size, dtype=_np.int8),
+                )
+            return self._dfpn_tt
+
+        def _warmup_exact(self) -> None:
+            """Load/compile the cached iterative exact and DF-PN kernels."""
+            global _NB_EXACT_COMPILED
+            try:
+                with _NB_EXACT_COMPILE_LOCK:
+                    if not _NB_EXACT_COMPILED:
+                        zeros_u = _np.zeros(1, dtype=_np.uint64)
+                        zeros_f = _np.zeros(1, dtype=_np.int8)
+                        ones_i = _np.ones(1, dtype=_np.int32)
+                        neg_m = _np.full(1, -1, dtype=_np.int32)
+                        warm_control = _np.zeros(1, dtype=_np.float64)
+                        ex_scratch = self._ensure_exact_scratch()
+                        _NB_SOLVE_ITER(
+                            _NB_U64(1 << 8),
+                            _NB_U64(1 << 47),
+                            _NB_U64(0),
+                            zeros_u,
+                            zeros_u,
+                            zeros_u,
+                            zeros_f,
+                            neg_m,
+                            _np.int64(0),
+                            warm_control,
+                            *ex_scratch,
+                        )
+                        df_scratch = self._ensure_dfpn_scratch()
+                        _NB_DFPN_FAST_KIND(
+                            _NB_U64(1 << 8),
+                            _NB_U64(1 << 47),
+                            _NB_U64(0),
+                            _np.int8(0),
+                            zeros_u,
+                            zeros_u,
+                            zeros_u,
+                            ones_i,
+                            ones_i,
+                            ones_i,
+                            ones_i,
+                            zeros_f,
+                            _np.int64(0),
+                            _np.int32(EXACT_GATE_DFPN_EPS_NUM),
+                            warm_control,
+                            *df_scratch,
+                        )
+                        _NB_EXACT_COMPILED = True
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+            else:
+                self.exact_ready = True
+            finally:
+                self._exact_ready_event.set()
+
+        @staticmethod
+        def _decode_move_checked(
+            us: int, them: int, ep: int, code: int
+        ) -> tuple[int, int, int] | None:
+            if code < 0:
+                return None
+            moves = pr.generate_moves(us, them, ep)
+            if not moves:
+                return None
+            move = (
+                1 << (code & 63),
+                1 << ((code >> 6) & 63),
+                (code >> 12) & 7,
+            )
+            if move in moves:
+                return move
+            return None
+
+        def probe_exact_move(
+            self,
+            us: int,
+            them: int,
+            ep: int,
+            node_budget: int,
+            *,
+            control: object | None = None,
+            use_dfpn: bool = True,
+        ) -> tuple[int, tuple[int, int, int] | None]:
+            """Run exact W/L/D solver (with optional DF-PN win-proof fallback).
+
+            Returns ``(result, move)`` where ``result`` is ``1`` (proven win),
+            ``0`` (proven draw from W/L/D solver), ``-1`` (proven loss), or
+            ``-2`` (unresolved / cancelled).
+            """
+            if (
+                isinstance(node_budget, bool)
+                or not isinstance(node_budget, int)
+                or node_budget < 0
+            ):
+                raise ValueError(
+                    "node_budget must be a non-negative integer"
+                )
+            control_arr = (
+                _np.zeros(1, dtype=_np.float64) if control is None else control
+            )
+            if control_arr[0] != 0.0:
+                return -2, None
+            while not self._exact_ready_event.is_set():
+                if control_arr[0] != 0.0:
+                    return -2, None
+                self._exact_ready_event.wait(0.01)
+            if not self.exact_ready or control_arr[0] != 0.0:
+                return -2, None
+            budget = min(int(node_budget), (1 << 63) - 1)
+            fast_budget = (
+                min(budget, EXACT_GATE_FAST_BUDGET) if use_dfpn else budget
+            )
+            tt_us, tt_them, tt_ep, tt_flag, tt_move = self._ensure_exact_tt()
+            ex_scratch = self._ensure_exact_scratch()
+            ex_scratch[2].fill(-1)
+            ex_scratch[3].fill(0)
+            res, used, code = _NB_SOLVE_ITER(
+                _NB_U64(us),
+                _NB_U64(them),
+                _NB_U64(ep),
+                tt_us,
+                tt_them,
+                tt_ep,
+                tt_flag,
+                tt_move,
+                _np.int64(fast_budget),
+                control_arr,
+                *ex_scratch,
+            )
+            res_int = int(res)
+            code_int = int(code)
+            if res_int != -2:
+                move = self._decode_move_checked(us, them, ep, code_int)
+                if res_int == 1 and move is None:
+                    moves = pr.generate_moves(us, them, ep)
+                    for m in moves:
+                        if m[1] & pr.RANK_8:
+                            move = m
+                            break
+                    if move is None:
+                        cand = _unstoppable_winning_move(us, them, ep)
+                        if cand is not None and cand in moves:
+                            move = cand
+                return res_int, move
+            rem = budget - int(used)
+            if not use_dfpn or rem <= 0 or control_arr[0] != 0.0:
+                return -2, None
+            df_tt = self._ensure_dfpn_tt()
+            df_scratch = self._ensure_dfpn_scratch()
+            dres, _dused, dcode = _NB_DFPN_FAST_KIND(
+                _NB_U64(us),
+                _NB_U64(them),
+                _NB_U64(ep),
+                _np.int8(0),
+                *df_tt,
+                _np.int64(rem),
+                _np.int32(EXACT_GATE_DFPN_EPS_NUM),
+                control_arr,
+                *df_scratch,
+            )
+            if int(dres) == 1:
+                move = self._decode_move_checked(us, them, ep, int(dcode))
+                if move is None:
+                    moves = pr.generate_moves(us, them, ep)
+                    for m in moves:
+                        if m[1] & pr.RANK_8:
+                            move = m
+                            break
+                    if move is None:
+                        cand = _unstoppable_winning_move(us, them, ep)
+                        if cand is not None and cand in moves:
+                            move = cand
+                if move is not None:
+                    return 1, move
+            return -2, None
 
         def choose_exact_winning_move(
             self,
@@ -3168,75 +5126,10 @@ if _njit is not None:
             Raises:
                 ValueError: If ``node_budget`` is invalid.
             """
-            if (
-                isinstance(node_budget, bool)
-                or not isinstance(node_budget, int)
-                or node_budget < 0
-            ):
-                raise ValueError(
-                    "node_budget must be a non-negative integer"
-                )
-            if control is None:
-                control_arr = _np.zeros(1, dtype=_np.float64)
-            else:
-                control_arr = control
-            if control_arr[0] != 0.0:
-                return None
-            self._exact_ready_event.wait()
-            if not self.exact_ready or control_arr[0] != 0.0:
-                return None
-            tt_hash, tt_us, tt_them, tt_ep, tt_flag, tt_move = (
-                self._ensure_exact_tt()
+            res, move = self.probe_exact_move(
+                us, them, ep, node_budget, control=control, use_dfpn=True
             )
-            counter = _np.zeros(1, dtype=_np.int64)
-            counter[0] = min(int(node_budget), (1 << 63) - 1)
-            result = int(
-                _NB_EXACT_WIN(
-                    _NB_U64(us),
-                    _NB_U64(them),
-                    _NB_U64(ep),
-                    tt_hash,
-                    tt_us,
-                    tt_them,
-                    tt_ep,
-                    tt_flag,
-                    tt_move,
-                    counter,
-                    True,
-                    control_arr,
-                )
-            )
-            if result != 1:
-                return None
-            moves = pr.generate_moves(us, them, ep)
-            if not moves:
-                return None
-            for move in moves:
-                if move[1] & pr.RANK_8:
-                    return move
-            code = int(
-                _NB_LOOKUP_MOVE(
-                    _NB_U64(us),
-                    _NB_U64(them),
-                    _NB_U64(ep),
-                    tt_hash,
-                    tt_us,
-                    tt_them,
-                    tt_ep,
-                    tt_flag,
-                    tt_move,
-                )
-            )
-            if code >= 0:
-                move = (
-                    1 << (code & 63),
-                    1 << ((code >> 6) & 63),
-                    (code >> 12) & 7,
-                )
-                if move in moves:
-                    return move
-            move = _unstoppable_winning_move(us, them, ep)
-            if move is not None and move in moves:
+            if res == 1 and move is not None:
                 return move
             return None
 
@@ -3257,7 +5150,7 @@ if _njit is not None:
             positive integer; ``time_limit`` is ``None`` or a positive finite
             number of seconds; ``stop_event`` optionally cancels cooperatively;
             ``exact_win_budget`` is a non-negative integer node budget for the
-            optional win-only exact-proof gate (0 disables it).  Sets
+            optional exact-proof gate (0 disables it).  Sets
             ``last_completed_depth`` and ``last_exact_move``.
 
             Raises:
@@ -3344,24 +5237,81 @@ if _njit is not None:
                     )
                     watcher.start()
             try:
+                proven_draw_move: tuple[int, int, int] | None = None
                 if (
                     exact_win_budget > 0
                     and self.exact_ready
                     and control[0] == 0.0
                 ):
-                    exact_move = self.choose_exact_winning_move(
-                        us,
-                        them,
-                        ep,
-                        exact_win_budget,
-                        control=control,
-                    )
-                    if exact_move is not None:
+                    exact_control = control
+                    exact_done = threading.Event()
+                    exact_watcher: threading.Thread | None = None
+                    if time_limit is not None:
+                        exact_limit = min(0.25, 0.20 * float(time_limit))
+                        exact_control = _np.zeros(1, dtype=_np.float64)
+                        exact_deadline = time.monotonic() + exact_limit
+
+                        def _watch_exact() -> None:
+                            while not exact_done.is_set():
+                                if (
+                                    control[0] != 0.0
+                                    or time.monotonic() >= exact_deadline
+                                ):
+                                    exact_control[0] = 1.0
+                                    return
+                                exact_done.wait(0.002)
+
+                        exact_watcher = threading.Thread(
+                            target=_watch_exact,
+                            name="pawnrace-exact-watch",
+                            daemon=True,
+                        )
+                        exact_watcher.start()
+                    try:
+                        exact_res, exact_move = self.probe_exact_move(
+                            us,
+                            them,
+                            ep,
+                            exact_win_budget,
+                            control=exact_control,
+                            use_dfpn=True,
+                        )
+                    finally:
+                        exact_done.set()
+                        if exact_watcher is not None:
+                            exact_watcher.join(timeout=0.05)
+                    if exact_res == 1 and exact_move is not None:
                         self.last_exact_move = True
                         return exact_move
+                    if exact_res == 0 and exact_move is not None:
+                        proven_draw_move = exact_move
                 move, _completed = self._run_kernel(
                     us, them, ep, depth_limit, control
                 )
+                if (
+                    proven_draw_move is not None
+                    and move is not None
+                    and move != proven_draw_move
+                    and not (move[1] & pr.RANK_8)
+                    and control[0] == 0.0
+                ):
+                    child_us, child_them, child_ep = pr.make_child(
+                        us, them, ep, move
+                    )
+                    child_budget = min(
+                        max(exact_win_budget // 4, 1), EXACT_GATE_CHILD_BUDGET
+                    )
+                    child_res, _ = self.probe_exact_move(
+                        child_us,
+                        child_them,
+                        child_ep,
+                        child_budget,
+                        control=control,
+                        use_dfpn=False,
+                    )
+                    if child_res == 1:
+                        self.last_exact_move = True
+                        return proven_draw_move
             finally:
                 done.set()
                 if watcher is not None:
@@ -3564,6 +5514,54 @@ class _GameChooser:
             self._thread = thread
             thread.start()
 
+    def choose_gaps(
+        self,
+        *,
+        search_depth: int = DEFAULT_GAP_SEARCH_DEPTH,
+        win_delay_penalty: float | None = None,
+        time_limit: float | None = None,
+    ) -> str:
+        """Choose Black's starting gap pair using this chooser's tables."""
+        self._refresh_numba_backend()
+        penalty = (
+            self.win_delay_penalty
+            if win_delay_penalty is None
+            else win_delay_penalty
+        )
+        nb_backend = self.numba_backend
+        if nb_backend is not None:
+            with self._table_lock:
+                return "".join(
+                    _choose_gaps_fast(
+                        self.model,
+                        search_depth=search_depth,
+                        win_delay_penalty=penalty,
+                        numba_backend=nb_backend,
+                        time_limit=time_limit,
+                    )
+                )
+        if (
+            self._backend_thread is not None
+            and self._backend_thread.is_alive()
+        ):
+            # Avoid contending with cold Numba compilation on the GIL/CPU.
+            return "".join(
+                _choose_gaps_fast(
+                    self.model,
+                    search_depth=2,
+                    win_delay_penalty=penalty,
+                    time_limit=time_limit,
+                )
+            )
+        return "".join(
+            _choose_gaps_fast(
+                self.model,
+                search_depth=search_depth,
+                win_delay_penalty=penalty,
+                time_limit=time_limit,
+            )
+        )
+
     def __call__(self, us: int, them: int, ep: int) -> pr.Move:
         self._refresh_numba_backend()
         start = time.monotonic()
@@ -3639,8 +5637,9 @@ def make_chooser(
     default (``None``) pondering keeps deepening until cancelled or stopped.
     With ``ponder=False`` no background thread starts.  ``use_numba`` enables
     the optional Numba backend when available and the model is not patched.
-    ``exact_gate`` enables the bounded win-only exact-proof gate from about
-    ply 8 once the Numba exact kernel is compiled.
+    ``exact_gate`` enables the bounded exact W/L/D proof gate (with DF-PN
+    fallback and draw-preserving child-loss check) from about ply 5 once the
+    Numba exact kernels are ready.
     Use the returned chooser as a context manager or call ``close()`` to stop
     pondering when the game ends.  Invalid values raise ``ValueError``
     immediately.
@@ -3811,24 +5810,34 @@ def _choose_gaps_fast(
     epsilon: float = 0.0,
     search_depth: int = DEFAULT_GAP_SEARCH_DEPTH,
     win_delay_penalty: float = DEFAULT_WIN_DELAY_PENALTY,
+    numba_backend: object | None = None,
+    time_limit: float | None = None,
 ) -> tuple[str, str]:
     """Choose Black's gap pair over the 32 canonical mirrored openings.
 
     Shares one TT/memo/hints table across all canonical openings and averages
     each pair with its horizontal mirror for exact left-right symmetry.
+    When ``numba_backend`` is provided (and matches ``model`` and
+    ``win_delay_penalty``), uses its accelerated search and leaves its TT warm
+    for move-1 pondering.
     When ``search_depth >= 4``, successive halving screens all 32 canonical
-    pairs at depth 2, refines the top 10 at depth 4 (for depths above 4), and
-    scores the top finalists at ``search_depth``.
-    ``win_delay_penalty`` is applied by deeper searches.
+    pairs at depth 4, refines the top 12 at depth 5, the top 6 at depth 6, and
+    scores the top 3 finalists at ``search_depth`` (skipping stages at or
+    above ``search_depth``).  If ``time_limit`` expires, returns the best
+    result from the last completed stage.
 
     Raises:
         ValueError: If ``epsilon`` is outside ``[0, 1]``, ``search_depth``
-            is not a positive integer, or ``win_delay_penalty`` is outside
-            ``[0, 1)``.
+            is not a positive integer, ``win_delay_penalty`` is outside
+            ``[0, 1)``, ``time_limit`` is invalid, or ``numba_backend`` does
+            not match ``model`` / ``win_delay_penalty``.
     """
     _validate_epsilon(epsilon)
     _validate_search_depth(search_depth)
     _validate_win_delay_penalty(win_delay_penalty)
+    _validate_time_limit(time_limit)
+    discount = 1.0 - win_delay_penalty
+    _validate_numba_backend(model, discount, numba_backend)
     if epsilon > 0.0:
         rng = random.Random() if rng is None else rng
         if rng.random() < epsilon:
@@ -3841,55 +5850,166 @@ def _choose_gaps_fast(
     packed = (
         model._pack_inference() if packed_inference_ok(model) else None
     )
-    discount = 1.0 - win_delay_penalty
+    use_nb_score = (
+        numba_backend is not None
+        and callable(getattr(numba_backend, "score_position", None))
+    )
+    deadline = (
+        time.monotonic() + float(time_limit)
+        if time_limit is not None
+        else None
+    )
     tt: _TTTable = {}
     hints: _TTHints = {}
     memo: dict[tuple[int, int, int], float] = {}
     files = pr.FILES
+
+    nb_control = (
+        _np.zeros(1, dtype=_np.float64)
+        if use_nb_score and _np is not None
+        else None
+    )
+    watcher: threading.Thread | None = None
+    watch_done = threading.Event()
+    if use_nb_score and deadline is not None and nb_control is not None:
+
+        def _watch_gaps() -> None:
+            while not watch_done.is_set():
+                if time.monotonic() >= deadline:
+                    nb_control[0] = 1.0
+                    return
+                watch_done.wait(0.005)
+
+        watcher = threading.Thread(
+            target=_watch_gaps,
+            name="pawnrace-gap-watch",
+            daemon=True,
+        )
+        watcher.start()
+
     def _score_pair(
         wg: str, bg: str, depth: int
-    ) -> tuple[tuple[str, str], float]:
+    ) -> tuple[tuple[str, str], float] | None:
+        if deadline is not None and time.monotonic() >= deadline:
+            return None
         mw, mb = files[7 - files.index(wg)], files[7 - files.index(bg)]
         s1 = pr.initial_position(wg, bg)
         s2 = pr.initial_position(mw, mb)
         if depth == 1:
             if packed is not None:
-                w1 = model._predict_packed(position_features(*s1), packed)
-                w2 = model._predict_packed(position_features(*s2), packed)
+                w1 = model._predict_packed(
+                    _position_features_for(model, *s1), packed
+                )
+                w2 = model._predict_packed(
+                    _position_features_for(model, *s2), packed
+                )
             else:
                 w1 = evaluate_position(model, *s1)
                 w2 = evaluate_position(model, *s2)
+        elif use_nb_score:
+            w1, c1 = numba_backend.score_position(  # type: ignore[attr-defined]
+                *s1, depth, control=nb_control
+            )
+            if nb_control is not None and nb_control[0] != 0.0:
+                return None
+            if c1 == 0:
+                return None
+            w2, c2 = numba_backend.score_position(  # type: ignore[attr-defined]
+                *s2, depth, control=nb_control
+            )
+            if nb_control is not None and nb_control[0] != 0.0:
+                return None
+            if c2 == 0:
+                return None
         else:
-            w1 = _search_core(
-                model, packed, *s1, depth, 0.0, 1.0,
-                memo, discount, tt, True, hints, use_unstoppable=True,
+            search_control = (
+                _SearchControl(deadline=deadline)
+                if deadline is not None
+                else None
             )
-            w2 = _search_core(
-                model, packed, *s2, depth, 0.0, 1.0,
-                memo, discount, tt, True, hints, use_unstoppable=True,
-            )
+            try:
+                w1 = _search_core(
+                    model, packed, *s1, depth, 0.0, 1.0,
+                    memo, discount, tt, True, hints, use_unstoppable=True,
+                    control=search_control,
+                )
+                w2 = _search_core(
+                    model, packed, *s2, depth, 0.0, 1.0,
+                    memo, discount, tt, True, hints, use_unstoppable=True,
+                    control=search_control,
+                )
+            except _SearchAborted:
+                return None
         return (wg, bg), 1.0 - 0.5 * (w1 + w2)
 
-    if search_depth >= 4:
-        # Successive halving: screen all 32 canonical pairs at depth 2,
-        # refine the top 10 at depth 4, then score the top 4 at target depth.
-        stages: list[tuple[int, int]] = [(2, 10)]
-        if search_depth > 4:
-            stages.append((4, 4))
-        candidates = list(_CANONICAL_GAP_PAIRS)
-        for stage_depth, keep in stages:
-            stage_candidates = list(candidates)
-            if rng is not None:
-                rng.shuffle(stage_candidates)
-            stage_scored = [
-                _score_pair(wg, bg, stage_depth)
-                for wg, bg in stage_candidates
+    try:
+        if search_depth >= 4:
+            # Improved successive halving: screen all 32 canonical pairs at d4
+            # (d2 heavily overrates edge gaps and drops cc/aa/dd/bf early).
+            # When search_depth == 4, stages is empty and all 32 run at d4.
+            all_stages: list[tuple[int, int]] = [(4, 12), (5, 6), (6, 3)]
+            stages = [
+                (sd, keep) for sd, keep in all_stages if sd < search_depth
             ]
-            stage_scored.sort(key=lambda item: item[1], reverse=True)
-            candidates = [pair for pair, _ in stage_scored[:keep]]
-    else:
-        candidates = list(_CANONICAL_GAP_PAIRS)
-    scored = [_score_pair(wg, bg, search_depth) for wg, bg in candidates]
+            candidates = list(_CANONICAL_GAP_PAIRS)
+            last_scored: list[tuple[tuple[str, str], float]] = []
+            for stage_depth, keep in stages:
+                stage_candidates = list(candidates)
+                if rng is not None:
+                    rng.shuffle(stage_candidates)
+                stage_scored: list[tuple[tuple[str, str], float]] = []
+                aborted = False
+                for wg, bg in stage_candidates:
+                    item = _score_pair(wg, bg, stage_depth)
+                    if item is None:
+                        aborted = True
+                        break
+                    stage_scored.append(item)
+                if aborted or not stage_scored:
+                    if last_scored:
+                        scored = last_scored
+                        break
+                    return (
+                        candidates[0]
+                        if rng is None
+                        else rng.choice(candidates)
+                    )
+                stage_scored.sort(key=lambda item: item[1], reverse=True)
+                last_scored = stage_scored
+                candidates = [pair for pair, _ in stage_scored[:keep]]
+            else:
+                final_scored: list[tuple[tuple[str, str], float]] = []
+                aborted = False
+                for wg, bg in candidates:
+                    item = _score_pair(wg, bg, search_depth)
+                    if item is None:
+                        aborted = True
+                        break
+                    final_scored.append(item)
+                if aborted or not final_scored:
+                    scored = last_scored
+                    if not scored:
+                        return (
+                            candidates[0]
+                            if rng is None
+                            else rng.choice(candidates)
+                        )
+                else:
+                    scored = final_scored
+        else:
+            candidates = list(_CANONICAL_GAP_PAIRS)
+            scored = []
+            for wg, bg in candidates:
+                item = _score_pair(wg, bg, search_depth)
+                if item is None:
+                    break
+                scored.append(item)
+            if not scored:
+                return candidates[0] if rng is None else rng.choice(candidates)
+    finally:
+        watch_done.set()
+        if watcher is not None:
+            watcher.join(timeout=0.05)
     best_score = max(score for _, score in scored)
     best_pairs = [pair for pair, score in scored if score == best_score]
     if rng is None:
@@ -3904,28 +6024,35 @@ def make_gap_chooser(
     epsilon: float = 0.0,
     search_depth: int = DEFAULT_GAP_SEARCH_DEPTH,
     win_delay_penalty: float = DEFAULT_WIN_DELAY_PENALTY,
+    numba_backend: object | None = None,
+    time_limit: float | None = None,
 ) -> pr.GapChooser:
     """Return a ``pawnrace.play_game`` gap callback for Black.
 
     Evaluates the 32 canonical mirrored openings with a shared transposition
     table and mirror averaging.  ``search_depth`` defaults to
-    :data:`DEFAULT_GAP_SEARCH_DEPTH` and invalid values raise ``ValueError``
-    immediately.
+    :data:`DEFAULT_GAP_SEARCH_DEPTH`.  Optional ``rng``, ``epsilon``,
+    ``win_delay_penalty``, ``numba_backend``, and ``time_limit`` are validated
+    eagerly and forwarded to :func:`_choose_gaps_fast`.
     """
     _validate_search_depth(search_depth)
     _validate_epsilon(epsilon)
     _validate_win_delay_penalty(win_delay_penalty)
+    _validate_time_limit(time_limit)
+    _validate_numba_backend(model, 1.0 - win_delay_penalty, numba_backend)
 
     def gap_chooser() -> str:
-        return "".join(
-            _choose_gaps_fast(
-                model,
-                rng=rng,
-                epsilon=epsilon,
-                search_depth=search_depth,
-                win_delay_penalty=win_delay_penalty,
-            )
-        )
+        kwargs: dict[str, object] = {
+            "rng": rng,
+            "epsilon": epsilon,
+            "search_depth": search_depth,
+            "win_delay_penalty": win_delay_penalty,
+        }
+        if numba_backend is not None:
+            kwargs["numba_backend"] = numba_backend
+        if time_limit is not None:
+            kwargs["time_limit"] = time_limit
+        return "".join(_choose_gaps_fast(model, **kwargs))  # type: ignore[arg-type]
 
     return gap_chooser
 
@@ -3972,11 +6099,11 @@ def main(argv: list[str] | None = None) -> int:
             ponder=not args.no_ponder,
             use_numba=not args.no_numba,
         )
-        gap_chooser = make_gap_chooser(model)
 
         def pondering_gap_chooser() -> str:
-            choice = gap_chooser()
-            if chooser is not None and len(choice) == 2:
+            gap_limit = min(2.5, max(0.5, float(args.time_limit)))
+            choice = chooser.choose_gaps(time_limit=gap_limit)
+            if len(choice) == 2:
                 try:
                     state = pr.initial_position(choice[0], choice[1])
                 except ValueError:

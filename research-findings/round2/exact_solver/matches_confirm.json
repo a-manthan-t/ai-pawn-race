@@ -1,0 +1,128 @@
+[
+  {
+    "a": "v3_wd_p5_500k_d5",
+    "b": "base_p8_20k_d5",
+    "wins": 46,
+    "draws": 0,
+    "losses": 18,
+    "n": 64,
+    "score_pct": 71.88,
+    "ci_95": [
+      59.9,
+      81.4
+    ],
+    "elapsed_s": 8.53,
+    "a_exact_wins": 512,
+    "a_exact_draws": 0,
+    "a_draw_saves": 0,
+    "a_exact_s": 5.258,
+    "a_search_s": 1.27,
+    "b_exact_s": 0.514,
+    "b_search_s": 1.418
+  },
+  {
+    "a": "v3_wd_p5_500k_d6",
+    "b": "base_p8_20k_d6",
+    "wins": 40,
+    "draws": 1,
+    "losses": 23,
+    "n": 64,
+    "score_pct": 63.28,
+    "ci_95": [
+      51.0,
+      74.0
+    ],
+    "elapsed_s": 14.7,
+    "a_exact_wins": 438,
+    "a_exact_draws": 10,
+    "a_draw_saves": 2,
+    "a_exact_s": 5.864,
+    "a_search_s": 4.016,
+    "b_exact_s": 0.491,
+    "b_search_s": 4.253
+  },
+  {
+    "a": "v3_wd_p5_500k_d7",
+    "b": "base_p8_20k_d7",
+    "wins": 41,
+    "draws": 0,
+    "losses": 23,
+    "n": 64,
+    "score_pct": 64.06,
+    "ci_95": [
+      51.8,
+      74.7
+    ],
+    "elapsed_s": 31.55,
+    "a_exact_wins": 460,
+    "a_exact_draws": 0,
+    "a_draw_saves": 0,
+    "a_exact_s": 6.437,
+    "a_search_s": 12.103,
+    "b_exact_s": 0.534,
+    "b_search_s": 12.392
+  },
+  {
+    "a": "dfpn_fast_p5_400k_d6",
+    "b": "base_p8_20k_d6",
+    "wins": 43,
+    "draws": 0,
+    "losses": 21,
+    "n": 64,
+    "score_pct": 67.19,
+    "ci_95": [
+      55.0,
+      77.4
+    ],
+    "elapsed_s": 25.76,
+    "a_exact_wins": 437,
+    "a_exact_draws": 0,
+    "a_draw_saves": 0,
+    "a_exact_s": 16.312,
+    "a_search_s": 4.262,
+    "b_exact_s": 0.503,
+    "b_search_s": 4.607
+  },
+  {
+    "a": "hybrid_wd_p5_500k_d6",
+    "b": "base_p8_20k_d6",
+    "wins": 43,
+    "draws": 0,
+    "losses": 21,
+    "n": 64,
+    "score_pct": 67.19,
+    "ci_95": [
+      55.0,
+      77.4
+    ],
+    "elapsed_s": 24.45,
+    "a_exact_wins": 479,
+    "a_exact_draws": 4,
+    "a_draw_saves": 0,
+    "a_exact_s": 16.233,
+    "a_search_s": 3.713,
+    "b_exact_s": 0.415,
+    "b_search_s": 3.99
+  },
+  {
+    "a": "hybrid_wd_p5_500k_50ms",
+    "b": "base_p8_20k_50ms",
+    "wins": 17,
+    "draws": 0,
+    "losses": 15,
+    "n": 32,
+    "score_pct": 53.12,
+    "ci_95": [
+      36.4,
+      69.1
+    ],
+    "elapsed_s": 28.2,
+    "a_exact_wins": 211,
+    "a_exact_draws": 0,
+    "a_draw_saves": 0,
+    "a_exact_s": 8.524,
+    "a_search_s": 8.436,
+    "b_exact_s": 0.229,
+    "b_search_s": 10.975
+  }
+]
