@@ -423,8 +423,8 @@ class FeatureAndModelTest(unittest.TestCase):
         model = ai.ValueNetwork.create(seed=2)
         us, them, ep = pr.initial_position("a", "a")
         moves = pr.generate_moves(us, them, ep)
-        first = ai.choose_move(model, us, them, ep)
-        second = ai.choose_move(model, us, them, ep)
+        first = ai.choose_move(model, us, them, ep, search_depth=2)
+        second = ai.choose_move(model, us, them, ep, search_depth=2)
         self.assertEqual(first, second)
         self.assertIn(first, moves)
 
@@ -751,7 +751,7 @@ class FeatureAndModelTest(unittest.TestCase):
         self.assertEqual(memo[state], first)
 
     def test_search_depth_validation_and_forwarding(self) -> None:
-        self.assertEqual(ai.DEFAULT_SEARCH_DEPTH, 6)
+        self.assertEqual(ai.DEFAULT_SEARCH_DEPTH, 10)
         model = ai.ValueNetwork.create(hidden_dim=4, seed=132)
         state = pr.initial_position("a", "a")
         move = pr.generate_moves(*state)[0]
@@ -1721,7 +1721,9 @@ class GameplayIntegrationTest(unittest.TestCase):
 
     def test_make_chooser_works_with_pawnrace(self) -> None:
         model = ai.ValueNetwork.create(seed=13)
-        chooser = ai.make_chooser(model, rng=random.Random(14))
+        chooser = ai.make_chooser(
+            model, rng=random.Random(14), search_depth=2, time_limit=1.0
+        )
         self.addCleanup(chooser.close)
         out = io.StringIO()
         pr.play_game("W", io.StringIO("aa\n"), out, chooser=chooser)
@@ -1745,9 +1747,9 @@ class GameplayIntegrationTest(unittest.TestCase):
             signature = inspect.signature(func)  # type: ignore[arg-type]
             return signature.parameters[name].default
 
-        self.assertEqual(ai.DEFAULT_SEARCH_DEPTH, 6)
+        self.assertEqual(ai.DEFAULT_SEARCH_DEPTH, 10)
         self.assertEqual(ai.DEFAULT_GAP_SEARCH_DEPTH, 2)
-        self.assertEqual(default(ai.choose_move, "search_depth"), 6)
+        self.assertEqual(default(ai.choose_move, "search_depth"), 10)
         self.assertEqual(default(ai.score_gap_pair, "search_depth"), 1)
         self.assertEqual(default(ai.score_gap_pairs, "search_depth"), 1)
         self.assertEqual(default(ai.choose_gaps, "search_depth"), 1)

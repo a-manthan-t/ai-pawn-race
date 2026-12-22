@@ -3,11 +3,12 @@
 The model is a tiny MLP (version 3 with two hidden layers or version 2 with
 one) that maps a normalised position (``us``, ``them``, ``ep``) to the
 probability that the side to move wins, in ``[0, 1]``.  Move selection uses
-an iterative-deepening alpha-beta search (six plies by default at play time)
-with principal-variation search, a per-game transposition table, a move time
-limit, background pondering on the opponent's turn, and the network as the
-leaf evaluator; with ``search_depth=1`` it evaluates every legal successor
-position and picks the one with the highest win probability for the mover.
+an iterative-deepening alpha-beta search (ten plies by default at play time,
+bounded by the move time limit) with principal-variation search, a per-game
+transposition table, a move time limit, background pondering on the
+opponent's turn, and the network as the leaf evaluator; with
+``search_depth=1`` it evaluates every legal successor position and picks the
+one with the highest win probability for the mover.
 
 When playing Black, the AI also chooses the starting position from the 32
 canonical gap pairs with mirror averaging and a shared transposition table.
@@ -41,11 +42,12 @@ import pawnrace as pr
 DEFAULT_MODEL_PATH = Path(__file__).with_name("ai_model.json")
 DEFAULT_HIDDEN_DIM = 32
 FEATURE_DIM = 77
-DEFAULT_SEARCH_DEPTH = 6
+DEFAULT_SEARCH_DEPTH = 10
 DEFAULT_GAP_SEARCH_DEPTH = 2
 DEFAULT_WIN_DELAY_PENALTY = 0.02
 DEFAULT_MOVE_TIME_LIMIT = 3.0
-DEFAULT_PONDER_MAX_DEPTH = 10
+DEFAULT_PONDER_MAX_DEPTH: int | None = None
+_UNBOUNDED_PONDER_DEPTH = 1 << 20
 
 Features = tuple[float, ...]
 
@@ -2078,7 +2080,7 @@ class _GameChooser:
         win_delay_penalty: float,
         time_limit: float | None,
         ponder: bool,
-        ponder_max_depth: int,
+        ponder_max_depth: int | None,
     ) -> None:
         self.model = model
         self.rng = rng
@@ -2147,13 +2149,19 @@ class _GameChooser:
                 return
             self._stop_ponder_locked()
             event = threading.Event()
+            if self.ponder_max_depth is None:
+                ponder_depth = _UNBOUNDED_PONDER_DEPTH
+            else:
+                ponder_depth = max(
+                    self.search_depth, self.ponder_max_depth
+                )
             thread = threading.Thread(
                 target=_run_ponder_search,
                 args=(
                     self.model,
                     state,
                     event,
-                    max(self.search_depth, self.ponder_max_depth),
+                    ponder_depth,
                     self.win_delay_penalty,
                     self.search_depth > 1,
                     self.tt,
@@ -2207,7 +2215,7 @@ def make_chooser(
     win_delay_penalty: float = DEFAULT_WIN_DELAY_PENALTY,
     time_limit: float | None = DEFAULT_MOVE_TIME_LIMIT,
     ponder: bool = True,
-    ponder_max_depth: int = DEFAULT_PONDER_MAX_DEPTH,
+    ponder_max_depth: int | None = DEFAULT_PONDER_MAX_DEPTH,
 ) -> pr.MoveChooser:
     """Return a per-game ``pawnrace.play_game`` callback backed by ``model``.
 
@@ -2219,17 +2227,18 @@ def make_chooser(
     is enabled automatically when ``search_depth > 1``.  ``time_limit`` bounds
     each own-turn search (default :data:`DEFAULT_MOVE_TIME_LIMIT`) except at
     ``search_depth == 1``, where the one-ply evaluation returns immediately.
-    ``ponder_max_depth`` caps background iterative deepening (default
-    :data:`DEFAULT_PONDER_MAX_DEPTH`); with ``ponder=False`` no background
-    thread starts.  Use the returned chooser as a context manager or call
-    ``close()`` to stop pondering when the game ends.  Invalid values raise
-    ``ValueError`` immediately.
+    ``ponder_max_depth`` optionally caps background iterative deepening; by
+    default (``None``) pondering keeps deepening until cancelled or stopped.
+    With ``ponder=False`` no background thread starts.  Use the returned
+    chooser as a context manager or call ``close()`` to stop pondering when
+    the game ends.  Invalid values raise ``ValueError`` immediately.
     """
     _validate_search_depth(search_depth)
     _validate_win_delay_penalty(win_delay_penalty)
     _validate_epsilon(epsilon)
     _validate_time_limit(time_limit)
-    _validate_search_depth(ponder_max_depth)
+    if ponder_max_depth is not None:
+        _validate_search_depth(ponder_max_depth)
     if not isinstance(ponder, bool):
         raise ValueError("ponder must be a boolean")
     return _GameChooser(

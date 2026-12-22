@@ -71,7 +71,7 @@ version 3 feeds the features through two 32-unit tanh hidden layers
 (77→32→32→1); version 2 supports a single 32-unit hidden layer (77→32→1).
 Both output the probability (0 to 1) that the side to move wins. To choose a
 move it runs an iterative-deepening negamax alpha-beta search with
-principal-variation search and a transposition table (6 plies by default at
+principal-variation search and a transposition table (10 plies by default at
 play time, with the network as the leaf evaluator, inline
 capture/promotion-first move generation, canonical en passant handling,
 immediate-win detection, and an unstoppable passer solver); terminal wins
@@ -146,7 +146,7 @@ initialised from a 2,000-generation, 40-games-per-generation depth-3
 checkpoint and fine-tuned for 1,500 more generations with softmax exploration
 (temperature 0.10→0.015), EMA decay 0.995, a 100,000-position replay buffer,
 cosine learning rate 0.001→0.0002, TD(λ)=0.9, AdamW, round-robin gap
-scheduling, and `win_delay_penalty=0.0`. At shipped play settings (6-ply
+scheduling, and `win_delay_penalty=0.0`. At evaluation settings (6-ply
 search, `win_delay_penalty=0.02`, exact endgame solving, balanced 128-game
 matches covering all 64 gap pairs with both colours) it beat the depth-3
 one-layer base checkpoint 74–54 (57.8%) and the `d3_2layer` v3 checkpoint
