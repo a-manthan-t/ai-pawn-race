@@ -8,7 +8,8 @@ gap pair from stdin, and then White moves first.  Quiet moves are written as
 Internally a position is a tuple ``(us, them, ep)`` of 64-bit bitboards in a
 normalised frame: ``us`` is always the side to move and always moves towards
 rank 8; after every move the boards are flipped and swapped.  This is the same
-normalisation idea as the Kotlin bitboard implementation.
+normalisation idea as the Kotlin bitboard implementation.  First promotion
+wins; a side to move with no legal moves (or no pawns) draws.
 
 This module deliberately contains no move-selection algorithm.  ``play_game``
 accepts a ``chooser`` callback for moves and, when playing Black, a
@@ -261,8 +262,9 @@ def play_game(
     ``NotImplementedError`` on our turn.  When playing Black, ``gap_chooser``
     is called with no arguments to choose the two gap files; it returns a
     two-letter string (White's gap first, then Black's).  Without it Black
-    announces ``DEFAULT_GAPS``.  EOF on ``input_stream`` ends the game
-    without further output.
+    announces ``DEFAULT_GAPS``.  The game ends on first promotion or when a
+    side to move has no legal moves (a draw).  EOF on ``input_stream`` ends
+    the game without further output.
 
     Raises:
         ValueError: If ``colour``, the gaps line, or the gap chooser's result

@@ -437,8 +437,8 @@ class PlayGameControlFlowTest(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual(inp.lines_read, 1)
 
-    def test_capturing_last_pawn_wins_and_stops(self) -> None:
-        # White a2 can capture the only black pawn on b3.
+    def test_capturing_last_pawn_draws_and_stops(self) -> None:
+        # White a2 captures the only black pawn on b3; Black has no legal move.
         state = (1 << 8, 1 << 17, 0)
         capture = pr.parse_move(*state, "axb3", by_white=True)
         self.assertIsNotNone(capture)
@@ -453,8 +453,8 @@ class PlayGameControlFlowTest(unittest.TestCase):
         self.assertEqual(out.getvalue(), "axb3\n")
         self.assertEqual(inp.lines_read, 1)
 
-    def test_blocking_move_stalemating_opponent_wins(self) -> None:
-        # White pawns a2, b2; black pawn a3. b2-b3 leaves black blocked.
+    def test_blocking_move_stalemating_opponent_draws(self) -> None:
+        # White pawns a2, b2; black pawn a3. b2-b3 leaves Black with no move.
         state = ((1 << 8) | (1 << 9), 1 << 16, 0)
         moves = pr.generate_moves(*state)
         blocking = [

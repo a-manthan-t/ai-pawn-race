@@ -11,7 +11,7 @@ in `train.py`. Requires Python 3.12 or newer (tested on Python 3.14).
 - White moves first.
 - Normal pawn moves, double pushes from the starting rank, diagonal captures,
   en passant, and first promotion wins.
-- No legal move (or losing all pawns) is a loss for the side to move.
+- No legal move (including losing all pawns) is a draw.
 
 ## Protocol
 
@@ -83,13 +83,15 @@ until the per-move time limit expires or the sound `remaining_play_bound`
 (sum of pawn distances to promotion) is reached, at which point the game is
 exhaustively solved. With the Numba backend, from about ply 8 the
 `make_chooser` exact-gate also attempts a bounded (20k-node, persistent-TT)
-exact win/loss proof; when the side to move is proven winning it plays the
+exact win/draw/loss proof; when the side to move is proven winning it plays the
 solver's winning move, otherwise it falls back to search (the exact gate is
 enabled by default, controllable via `make_chooser(..., exact_gate=True)`,
 and is Numba-only). Search uses the network as the leaf evaluator, inline
 capture/promotion-first move generation, canonical en passant handling,
-immediate-win detection, and an unstoppable passer solver; terminal wins
-score 1.0. Values are discounted by `1 - win_delay_penalty` per ply (default
+immediate-win detection, and geometric unstoppable-passer features; terminal
+wins score 1.0 and no-legal-move draws score 0.5 (only immediate promotion is
+treated as a proven unstoppable win). Values are discounted by
+`1 - win_delay_penalty` per ply (default
 `0.02`) so faster wins score higher than slower ones. `search_depth=1`
 reduces this to evaluating every legal successor position and picking the one
 giving the mover the highest win probability. When playing Black it also

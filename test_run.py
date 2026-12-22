@@ -7,6 +7,7 @@ import io
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import run
 
@@ -26,6 +27,23 @@ _ILLEGAL = (
     "import sys, time; sys.stdin.readline(); "
     "print('z9', flush=True); time.sleep(30)\n"
 )
+# The 27-ply DA game: after cxb5 Black has no legal moves, so it is a draw.
+_DRAW_MOVES = [
+    "g4", "d5", "a4", "c5", "f4", "g6", "a5", "g5", "fxg5",
+    "d4", "b3", "e6", "h4", "e5", "h5", "e4", "h6", "e3",
+    "g6", "fxg6", "g5", "c4", "bxc4", "d3", "cxd3", "b5", "cxb5",
+]
+_DRAW_SCRIPT = (
+    "import sys\n"
+    "import pawnrace as pr\n"
+    f"MOVES = {_DRAW_MOVES!r}\n"
+    "colour = sys.argv[1]\n"
+    "mine = list(MOVES[0::2] if colour == 'W' else MOVES[1::2])\n"
+    "def choose(us, them, ep):\n"
+    "    return pr.parse_move(us, them, ep, mine.pop(0), by_white=(colour == 'W'))\n"
+    "pr.play_game(colour, sys.stdin, sys.stdout, chooser=choose,\n"
+    "             gap_chooser=lambda: 'DA')\n"
+)
 
 
 def _cmd(colour: str, code: str = _FIRST_LEGAL) -> list[str]:
@@ -41,6 +59,19 @@ class RunRefereeTest(unittest.TestCase):
             )
         self.assertEqual(winner, 2)
         self.assertEqual(out.getvalue(), "")
+
+    def test_referee_reports_no_legal_move_draw(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            winner = run.play_match(
+                _cmd("W", _DRAW_SCRIPT),
+                _cmd("B", _DRAW_SCRIPT),
+                timeout=2.0,
+            )
+        self.assertEqual(winner, 0)
+        self.assertIn("result Draw in 27 plies;", out.getvalue())
+        with mock.patch.object(run, "play_match", return_value=0):
+            self.assertEqual(run.main(["--quiet"]), 0)
 
     def test_referee_times_out_black_gap_choice(self) -> None:
         err = io.StringIO()

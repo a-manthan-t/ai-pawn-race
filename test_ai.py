@@ -688,6 +688,12 @@ class FeatureAndModelTest(unittest.TestCase):
             self.assertTrue(backend.last_exact_move)
             self.assertTrue(move[1] & pr.RANK_8)
             self.assertIn(move, pr.generate_moves(*winning_state))
+            # A no-legal-move draw is not a proven win.
+            self.assertIsNone(
+                backend.choose_exact_winning_move(
+                    1 << 8, 0, 0, 20_000
+                )
+            )
             # Exact gate obeys stop_event and huge budgets/deadlines safely.
             stop = threading.Event()
             stop.set()
@@ -891,6 +897,9 @@ class FeatureAndModelTest(unittest.TestCase):
             use_unstoppable=False,
         )
         self.assertAlmostEqual(first, 0.5, delta=1e-12)
+        self.assertTrue(
+            any(key[-1] is False for key in tt)
+        )
         reused = ai._search_value(
             model,
             *state,
@@ -901,6 +910,7 @@ class FeatureAndModelTest(unittest.TestCase):
             discount=1.0,
             use_unstoppable=True,
         )
+        self.assertTrue(any(key[-1] is True for key in tt))
         fresh = ai._search_value(
             model,
             *state,
@@ -911,27 +921,30 @@ class FeatureAndModelTest(unittest.TestCase):
             use_unstoppable=True,
         )
         self.assertEqual(reused, fresh)
-        self.assertGreater(reused, 0.99)
+        self.assertAlmostEqual(reused, 0.5, delta=1e-12)
 
-    def test_proven_unstoppable_win_is_below_exact_one(self) -> None:
+    def test_unstoppable_floor_only_proves_immediate_promotion(self) -> None:
         model = ai.ValueNetwork.create(hidden_dim=2, seed=204)
-        state = (1 << 8, 1 << 47, 0)
+        packed = model._pack_inference()
+        immediate = (1 << 48, 1 << 55, 0)
         value = ai._search_core(
-            model,
-            model._pack_inference(),
-            *state,
-            2,
-            0.0,
-            1.0,
-            None,
-            1.0,
-            None,
-            True,
-            None,
-            use_unstoppable=True,
+            model, packed, *immediate, 2, 0.0, 1.0, None, 1.0,
+            None, True, None, use_unstoppable=True,
         )
-        self.assertLess(value, 1.0)
-        self.assertEqual(value, math.nextafter(1.0, 0.0))
+        self.assertEqual(value, 1.0)
+        # A longer unstoppable passer can draw if the opponent runs out of
+        # legal moves before the promotion.
+        blocked = (
+            (1 << 35) | (1 << 43) | (1 << 47),
+            1 << 55,
+            0,
+        )
+        self.assertGreater(ai._unstoppable_win_plies(*blocked[:2]), 1)
+        long_value = ai._search_core(
+            model, packed, *blocked, 2, 0.0, 1.0, None, 1.0,
+            None, True, None, use_unstoppable=True,
+        )
+        self.assertLess(long_value, math.nextafter(1.0, 0.0))
 
     def test_create_rejects_bad_dimensions(self) -> None:
         for kwargs in (
@@ -956,10 +969,13 @@ class FeatureAndModelTest(unittest.TestCase):
         self.assertLess(evaluation, 1.0)
         prediction = model.predict(ai.position_features(us, them, ep))
         self.assertAlmostEqual(prediction, evaluation, delta=1e-12)
-        self.assertEqual(ai.evaluate_position(model, 0, them, 0), 0.0)
-        self.assertEqual(ai.evaluate_position(model, us, 0, 0), 1.0)
+        self.assertEqual(ai.evaluate_position(model, 0, them, 0), 0.5)
+        self.assertEqual(ai.evaluate_position(model, us, 0, 0), 0.5)
+        self.assertEqual(
+            ai.evaluate_position(model, 1 << 48, 0, 0), 1.0
+        )
         blocked = (1 << 8, 1 << 16, 0)
-        self.assertEqual(ai.evaluate_position(model, *blocked), 0.0)
+        self.assertEqual(ai.evaluate_position(model, *blocked), 0.5)
         with self.assertRaises(ValueError):
             model.predict((0.0, 1.0))
 
@@ -1167,12 +1183,14 @@ class FeatureAndModelTest(unittest.TestCase):
             depth: int,
         ) -> float:
             if us == 0:
-                return 0.0
+                return 0.5
             moves = pr.generate_moves(us, them, ep)
             if not moves:
-                return 0.0
-            if them == 0:
+                return 0.5
+            if any(move[1] & pr.RANK_8 for move in moves):
                 return 1.0
+            if them == 0:
+                return 0.5
             if depth <= 0:
                 return leaf_value(model, us, them, ep)
             best = 0.0
@@ -1182,7 +1200,7 @@ class FeatureAndModelTest(unittest.TestCase):
                 else:
                     child = pr.make_child(us, them, ep, move)
                     if not pr.has_legal_move(*child):
-                        value = 1.0
+                        value = 0.5
                     else:
                         value = 1.0 - oracle(
                             model, *child, depth - 1
@@ -1205,7 +1223,7 @@ class FeatureAndModelTest(unittest.TestCase):
                 else:
                     child = pr.make_child(us, them, ep, move)
                     if not pr.has_legal_move(*child):
-                        value = 1.0
+                        value = 0.5
                     else:
                         value = 1.0 - oracle(
                             model, *child, depth - 1
@@ -1392,7 +1410,7 @@ class FeatureAndModelTest(unittest.TestCase):
         move = ai.choose_move(model, *state)
         self.assertEqual(pr.format_move(move, by_white=True), "a8")
 
-    def test_choose_move_takes_terminal_win(self) -> None:
+    def test_choose_move_takes_terminal_win_and_draw(self) -> None:
         model = ai.ValueNetwork.create(seed=3)
         # Promotion a8 is available alongside non-terminal b-pawn moves.
         us, them = (1 << 48) | (1 << 9), 1 << 19
@@ -1401,29 +1419,43 @@ class FeatureAndModelTest(unittest.TestCase):
         self.assertEqual(pr.format_move(move, by_white=True), "a8")
         self.assertTrue(move[1] & pr.RANK_8)
 
-        # Capturing the last enemy pawn also wins immediately.
-        state = (1 << 8, 1 << 17, 0)
-        move = ai.choose_move(model, *state)
-        self.assertEqual(pr.format_move(move, by_white=True), "axb3")
-
-        # A move leaving the opponent without legal moves is a terminal win.
+        # A move leaving the opponent without legal moves is a draw.
         state = ((1 << 8) | (1 << 10), 1 << 16, 0)
         move = pr.generate_moves(*state)[0]
         child = pr.make_child(*state, move)
         self.assertFalse(pr.has_legal_move(*child))
-        self.assertEqual(ai.score_move(model, *state, move), 1.0)
+        self.assertEqual(ai.score_move(model, *state, move), 0.5)
         for depth in (1, 2, 6):
             self.assertEqual(
-                ai._search_move_value(model, *state, move, depth), 1.0
+                ai._search_move_value(model, *state, move, depth), 0.5
             )
 
-        # Here every white move (b3, b4, or bxa3) wins immediately.
-        state = ((1 << 8) | (1 << 9), 1 << 16, 0)
+        # Here every white move (c3 or c4) leaves Black with no legal move.
         scored = dict(ai.score_moves(model, *state))
         self.assertTrue(scored)
-        self.assertTrue(all(score == 1.0 for score in scored.values()))
-        move = ai.choose_move(model, *state)
-        self.assertIn(move, scored)
+        self.assertTrue(all(score == 0.5 for score in scored.values()))
+        self.assertIn(ai.choose_move(model, *state), scored)
+
+        # Capturing the last enemy pawn also leaves the opponent stuck: draw.
+        state = (1 << 8, 1 << 17, 0)
+        moves = pr.generate_moves(*state)
+        capture = pr.parse_move(*state, "axb3", by_white=True)
+        self.assertIsNotNone(capture)
+        if capture is not None:
+            self.assertIn(capture, moves)
+            self.assertEqual(ai.score_move(model, *state, capture), 0.5)
+        scored = dict(ai.score_moves(model, *state))
+        self.assertTrue(scored)
+        self.assertTrue(
+            all(
+                score == 0.5
+                for move, score in scored.items()
+                if not pr.has_legal_move(
+                    *pr.make_child(*state, move)
+                )
+            )
+        )
+        self.assertIn(ai.choose_move(model, *state), scored)
 
     def test_save_rejects_non_finite_weights(self) -> None:
         model = ai.ValueNetwork.create(hidden_dim=2, seed=19)
@@ -1520,30 +1552,32 @@ class FeatureAndModelTest(unittest.TestCase):
             us: int, them: int, ep: int, memo: dict[tuple[int, int, int], int]
         ) -> int:
             if us == 0:
-                return -1
+                return 0
             ep = ai._canonical_ep(us, them, ep)
+            if not pr.has_legal_move(us, them, ep):
+                return 0
+            if ai._has_immediate_win(us, them):
+                return 1
             key = (us, them, ep)
             cached = memo.get(key)
             if cached is not None:
                 return cached
-            if them == 0:
-                result = 1 if pr.has_legal_move(us, them, ep) else -1
-                memo[key] = result
-                return result
-            if ai._has_immediate_win(us, them):
-                memo[key] = 1
-                return 1
             moves = ai._gen_ordered(us, them, ep)
             if not moves:
-                memo[key] = -1
-                return -1
+                memo[key] = 0
+                return 0
+            has_draw = False
             for move in moves:
                 child = pr.make_child(us, them, ep, move)
-                if exact(*child, memo) == -1:
+                child_res = exact(*child, memo)
+                if child_res == -1:
                     memo[key] = 1
                     return 1
-            memo[key] = -1
-            return -1
+                if child_res == 0:
+                    has_draw = True
+            result = 0 if has_draw else -1
+            memo[key] = result
+            return result
 
         rng = random.Random(2026)
         fired = 0
@@ -1555,10 +1589,18 @@ class FeatureAndModelTest(unittest.TestCase):
                 us |= 1 << square
             for square in pool[3 : 3 + rng.randint(1, 3)]:
                 them |= 1 << square
-            if ai._unstoppable_win_plies(us, them):
+            plies = ai._unstoppable_win_plies(us, them)
+            if plies:
                 fired += 1
-                self.assertEqual(exact(us, them, 0, {}), 1)
+                if plies == 1:
+                    self.assertEqual(exact(us, them, 0, {}), 1)
         self.assertGreater(fired, 0)
+        # An unstoppable passer three plies from promotion does not win if
+        # the opponent is already immobile: the game is drawn first.
+        us = (1 << 35) | (1 << 43) | (1 << 47)
+        them = 1 << 55
+        self.assertEqual(ai._unstoppable_win_plies(us, them), 3)
+        self.assertEqual(exact(us, them, 0, {}), 0)
 
     def test_unstoppable_search_agrees_between_pvs_and_plain(self) -> None:
         model = ai.ValueNetwork.create(hidden_dim=4, seed=9)
@@ -1733,7 +1775,7 @@ class FeatureAndModelTest(unittest.TestCase):
                 ai.make_gap_chooser(model, search_depth=1)(), "aa"
             )
 
-    def test_narrow_windows_and_unstoppable_bound_stay_sound(self) -> None:
+    def test_narrow_windows_and_terminal_values_stay_sound(self) -> None:
         model = ai.ValueNetwork.create(hidden_dim=4, seed=135)
         state = pr.initial_position("c", "f")
         for discount in (1.0, 0.98, 0.9):
@@ -1764,40 +1806,21 @@ class FeatureAndModelTest(unittest.TestCase):
         shipped = ai.ValueNetwork.load(
             Path(ai.__file__).with_name("ai_model.json")
         )
-        us, them = 1 << 8, 1 << 47
-        win_plies = ai._unstoppable_win_plies(us, them)
-        self.assertGreater(win_plies, 0)
-        bound = 0.5 * (1.0 + 0.98 ** (win_plies - 1))
-        tt = {}
-        value = ai._search_value(
-            shipped,
-            us,
-            them,
-            0,
-            2,
-            0.0,
-            1.0,
-            discount=0.98,
-            tt=tt,
-        )
-        self.assertGreaterEqual(value, bound - 1e-12)
-        repeat = ai._search_value(
-            shipped,
-            us,
-            them,
-            0,
-            2,
-            0.0,
-            1.0,
-            discount=0.98,
-            tt=tt,
-        )
-        self.assertAlmostEqual(value, repeat, places=12)
+        # them == 0 is a draw unless promotion is immediate.
+        draw = (1 << 8, 0, 0)
         with mock.patch.object(ai, "_model_value", return_value=0.0):
-            saturated = ai._search_value(
-                shipped, us, them, 0, 2, 0.0, 1.0, discount=0.98
+            self.assertEqual(
+                ai._search_value(
+                    shipped, *draw, 2, 0.0, 1.0, discount=0.98
+                ),
+                0.5,
             )
-        self.assertGreaterEqual(saturated, bound - 1e-12)
+        promote = (1 << 48, 0, 0)
+        self.assertEqual(ai._unstoppable_win_plies(*promote[:2]), 1)
+        value = ai._search_value(
+            shipped, *promote, 2, 0.0, 1.0, discount=0.98
+        )
+        self.assertEqual(value, 1.0)
 
     def test_choose_gaps_fast_depth_two_matches_oracle(self) -> None:
         model = ai.ValueNetwork.create(hidden_dim=4, seed=23)
@@ -2154,18 +2177,48 @@ class GameplayIntegrationTest(unittest.TestCase):
         loss_plies = ai._exact_endgame_plies(us_loss, them_win, 0, memo)
         self.assertEqual(loss_plies, -2)
 
-        # Slowest forced loss: White a2, a4 vs Black b5, c3.
-        # - a2-a3 loses in 2 plies (b5xa4 stalemates White a3)
-        # - a4-a5 and a4xb5 lose in 4 plies (child_res == 3)
-        us_sl = (1 << (1 * 8 + 0)) | (1 << (3 * 8 + 0))
-        them_sl = (1 << (4 * 8 + 1)) | (1 << (2 * 8 + 2))
+        # Slowest forced loss: White d2, f2 vs Black c3, h4.
+        # dxc3 loses in 6 plies; all other moves lose in 4 plies.
+        us_sl = (1 << (1 * 8 + 3)) | (1 << (1 * 8 + 5))
+        them_sl = (1 << (2 * 8 + 2)) | (1 << (3 * 8 + 7))
         memo.clear()
-        self.assertEqual(ai._exact_endgame_plies(us_sl, them_sl, 0, memo), -4)
+        self.assertEqual(ai._exact_endgame_plies(us_sl, them_sl, 0, memo), -6)
         chosen_sl = ai.choose_move(
             model, us_sl, them_sl, 0, search_depth=2, exact_endgame=True
         )
-        # Must NOT play a2-a3 (loses in 2 plies); must play an a4 move (4 plies).
-        self.assertEqual(chosen_sl[0], 1 << (3 * 8 + 0))
+        # Must play dxc3 (6 plies) rather than a 4-ply loss.
+        self.assertEqual(pr.format_move(chosen_sl, by_white=True), "dxc3")
+
+        # No legal moves is a draw, and the exact solver prefers a draw to a
+        # loss: White g2, d4 vs Black h3, d5; only gxh3 draws.
+        us_dr = (1 << (1 * 8 + 6)) | (1 << (3 * 8 + 3))
+        them_dr = (1 << (2 * 8 + 7)) | (1 << (4 * 8 + 3))
+        memo.clear()
+        self.assertEqual(ai._exact_endgame_plies(us_dr, them_dr, 0, memo), 0)
+        chosen_dr = ai.choose_move(
+            model, us_dr, them_dr, 0, search_depth=2, exact_endgame=True
+        )
+        self.assertEqual(pr.format_move(chosen_dr, by_white=True), "gxh3")
+
+        # Prefer a win to a draw: White a2, c6 vs Black a5, d7; cxd7 and c7
+        # win while a3/a4 only draw.
+        us_wd = (1 << (1 * 8 + 0)) | (1 << (5 * 8 + 2))
+        them_wd = (1 << (4 * 8 + 0)) | (1 << (6 * 8 + 3))
+        memo.clear()
+        self.assertEqual(ai._exact_endgame_plies(us_wd, them_wd, 0, memo), 3)
+        chosen_wd = ai.choose_move(
+            model, us_wd, them_wd, 0, search_depth=2, exact_endgame=True
+        )
+        self.assertIn(
+            pr.format_move(chosen_wd, by_white=True), {"cxd7", "c7"}
+        )
+
+        # A blocked position with no legal moves is a draw (0).
+        memo.clear()
+        self.assertEqual(
+            ai._exact_endgame_plies(1 << 8, 1 << 16, 0, memo), 0
+        )
+        self.assertEqual(ai._exact_endgame_plies(0, 1 << 16, 0, memo), 0)
 
     def test_root_rng_pruning_preserves_exact_ties(self) -> None:
         # Constant-value model makes all non-terminal moves tie exactly.

@@ -333,6 +333,49 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
         for example, want in zip(game.examples, expected, strict=True):
             self.assertAlmostEqual(example.outcome, want, places=12)
 
+    def test_self_play_no_legal_move_draw(self) -> None:
+        model = ai.ValueNetwork.create(seed=12)
+        moves = [
+            "g4", "d5", "a4", "c5", "f4", "g6", "a5", "g5",
+            "fxg5", "d4", "b3", "e6", "h4", "e5", "h5", "e4",
+            "h6", "e3", "g6", "fxg6", "g5", "c4", "bxc4", "d3",
+            "cxd3", "b5", "cxb5",
+        ]
+        turn = {"white": True}
+
+        def scripted(
+            model_arg: ai.ValueNetwork,
+            us: int,
+            them: int,
+            ep: int,
+            **kwargs: object,
+        ) -> pr.Move:
+            san = moves[len(played)]
+            move = pr.parse_move(
+                us, them, ep, san, by_white=turn["white"]
+            )
+            self.assertIsNotNone(move, san)
+            if move is None:
+                self.fail(san)
+            played.append(move)
+            turn["white"] = not turn["white"]
+            return move
+
+        played: list[pr.Move] = []
+        with mock.patch.object(ai, "choose_move", side_effect=scripted):
+            game = train.self_play_game(
+                model,
+                rng=random.Random(13),
+                white_gap="d",
+                black_gap="a",
+            )
+        self.assertIsNone(game.winner)
+        self.assertEqual(len(game.moves), len(moves))
+        self.assertEqual(len(game.examples), len(moves))
+        self.assertTrue(
+            all(example.outcome == 0.5 for example in game.examples)
+        )
+
     def test_self_play_cap_and_validation(self) -> None:
         model = ai.ValueNetwork.create(seed=8)
         game = train.self_play_game(
@@ -1859,6 +1902,8 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
             ((1 << 32) | (1 << 10), (1 << 41) | (1 << 51), 0),
             ((1 << 24) | (1 << 39), (1 << 25) | (1 << 52), 0),
             (1 << 8, 1 << 47, 0),
+            # Every move leaves Black with no legal move: draw (0.5).
+            ((1 << 8) | (1 << 10), 1 << 16, 0),
         ]
         tt_keys = np.zeros(train._TT_SIZE, dtype=np.uint64)
         tt_flags = np.zeros(train._TT_SIZE, dtype=np.int8)
@@ -1901,7 +1946,7 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
                         else:
                             child = pr.make_child(us, them, ep, move)
                             if not pr.has_legal_move(*child):
-                                pure = 1.0
+                                pure = 0.5
                             else:
                                 opponent = ai._search_value(
                                     model,
@@ -2363,7 +2408,7 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
         tt_keys, tt_flags, tt_values, tt_moves = train._alloc_tt_pool(
             1, train._TT_SIZE
         )
-        # Exact terminal stalemate win (1.0) and 2-ply forced stalemate loss (0.0).
+        # Exact terminal draw (0.5) and 2-ply forced draw (0.5).
         nb_sw = train._search_value_nb(
             train._U64((1 << 8) | (1 << 10)),
             train._U64(1 << 16),
@@ -2371,7 +2416,7 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
             1, 0.0, 1.0, 1.0, *prepared,
             tt_keys[0], tt_flags[0], tt_values[0], tt_moves[0],
         )
-        self.assertEqual(nb_sw, 1.0)
+        self.assertEqual(nb_sw, 0.5)
         tt_keys[0].fill(0)
         nb_sl = train._search_value_nb(
             train._U64(1 << 24),
@@ -2380,7 +2425,7 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
             2, 0.0, 1.0, 1.0, *prepared,
             tt_keys[0], tt_flags[0], tt_values[0], tt_moves[0],
         )
-        self.assertEqual(nb_sl, 0.0)
+        self.assertEqual(nb_sl, 0.5)
         # Close discounts must not collide in _tt_key_nb.
         s_cf = pr.initial_position("c", "f")
         k1 = int(train._tt_key_nb(train._U64(s_cf[0]), train._U64(s_cf[1]), train._U64(0), 3, 0.5))

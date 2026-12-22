@@ -1052,13 +1052,14 @@ def evaluate_position(
 ) -> float:
     """Return the estimated win probability in ``[0, 1]`` for the side to move.
 
-    If the side to move has no pawns or no legal move, the score is ``0.0``.
-    Otherwise, if the opponent has no pawns, the score is ``1.0``.
+    A side to move with no pawns or no legal move is a draw (``0.5``).
+    If the opponent has no pawns, only an immediate promotion wins; otherwise
+    the game ends in a draw on the opponent's empty turn.
     """
     if us == 0 or not pr.has_legal_move(us, them, ep):
-        return 0.0
+        return 0.5
     if them == 0:
-        return 1.0
+        return 1.0 if _has_immediate_win(us, them) else 0.5
     return _model_value(model, us, them, ep)
 
 
@@ -1077,7 +1078,7 @@ def _score_legal_move(
         return 1.0
     child = pr.make_child(us, them, ep, move)
     if not pr.has_legal_move(*child):
-        return 1.0
+        return 0.5
     score = _discounted_value(_model_value(model, *child), discount)
     # Keep non-terminal scores strictly below 1.0 so a saturated model
     # cannot tie with an immediate win.
@@ -1204,8 +1205,8 @@ def _move_value_from_opponent(
     c_ep: int,
     discount: float,
 ) -> float:
-    if opponent == 0.0 and not pr.has_legal_move(c_us, c_them, c_ep):
-        return 1.0
+    if not pr.has_legal_move(c_us, c_them, c_ep):
+        return 0.5
     if discount == 1.0:
         return 1.0 - opponent
     return 0.5 * (1.0 - discount) + discount * (1.0 - opponent)
@@ -1363,16 +1364,17 @@ def _exact_endgame_plies(
     """Return signed exact distance to win/loss in plies for small endgames.
 
     Positive ``+k`` means the side to move forces a win in ``k`` plies;
-    negative ``-k`` means forced loss in ``k`` plies.  Pawn Race is a finite
-    acyclic DAG with no draws, so memoised search always terminates.
+    negative ``-k`` means forced loss in ``k`` plies; ``0`` means a draw
+    (including reaching a position with no legal moves).  Pawn Race is a
+    finite acyclic DAG, so memoised search always terminates.
     """
     if control is not None:
         control.tick()
     if us == 0:
-        return -1
+        return 0
     ep = _canonical_ep(us, them, ep)
-    if them == 0:
-        return 1 if pr.has_legal_move(us, them, ep) else -1
+    if not pr.has_legal_move(us, them, ep):
+        return 0
     if _has_immediate_win(us, them):
         return 1
     key = (us, them, ep)
@@ -1381,10 +1383,11 @@ def _exact_endgame_plies(
         return cached
     moves = _gen_ordered(us, them, ep)
     if not moves:
-        memo[key] = -1
-        return -1
+        memo[key] = 0
+        return 0
     best_win = 0
     slowest_loss = 0
+    has_draw = False
     flip = pr.flip
     capture_flag = pr.CAPTURE
     ep_flag = pr.EN_PASSANT
@@ -1401,20 +1404,27 @@ def _exact_endgame_plies(
         c_them = flip(new_us)
         c_ep = (to_bit << 16) if (flags & double_flag) else 0
         if not pr.has_legal_move(c_us, c_them, c_ep):
-            memo[key] = 1
-            return 1
+            has_draw = True
+            continue
         child_res = _exact_endgame_plies(
             c_us, c_them, c_ep, memo, control=control
         )
-        if child_res < 0:
+        if child_res > 0:
+            loss_plies = child_res + 1
+            if loss_plies > slowest_loss:
+                slowest_loss = loss_plies
+        elif child_res < 0:
             win_plies = -child_res + 1
             if best_win == 0 or win_plies < best_win:
                 best_win = win_plies
         else:
-            loss_plies = child_res + 1
-            if loss_plies > slowest_loss:
-                slowest_loss = loss_plies
-    result = best_win if best_win else -slowest_loss
+            has_draw = True
+    if best_win:
+        result = best_win
+    elif has_draw:
+        result = 0
+    else:
+        result = -slowest_loss
     memo[key] = result
     return result
 
@@ -1435,21 +1445,23 @@ def _choose_exact_endgame_move(
         if control is not None:
             control.check()
         if move[1] & pr.RANK_8:
-            score_key = (1, -1)
+            score_key = (2, -1)
         else:
             child = pr.make_child(us, them, ep, move)
             if not pr.has_legal_move(*child):
-                score_key = (1, -1)
+                score_key = (1, 0)
             else:
                 child_res = _exact_endgame_plies(
                     *child, memo, control=control
                 )
                 if child_res < 0:
                     # Prefer fastest forced win: (-win_plies) larger is faster.
-                    score_key = (1, child_res - 1)
-                else:
+                    score_key = (2, child_res - 1)
+                elif child_res > 0:
                     # Prefer slowest forced loss: (loss_plies) larger is slower.
                     score_key = (0, child_res + 1)
+                else:
+                    score_key = (1, 0)
         if best_key is None or score_key > best_key:
             best_key = score_key
             best_moves = [move]
@@ -1485,12 +1497,13 @@ OWN_INTERCEPT_CONE = _OWN_INTERCEPT_CONE
 
 
 def _unstoppable_win_plies(us: int, them: int) -> int:
-    """Return a sound upper bound on plies to win via an unstoppable passer.
+    """Return geometric plies for an unstoppable passer to promote.
 
     Returns ``0`` when no pawn of ``us`` is provably unstoppable or when an
-    enemy pawn's geometric minimum distance could beat it.  Because the
-    unstoppable pawn itself can always advance, stalemate cannot prevent the
-    win.
+    enemy pawn's minimum promotion distance is faster.  Only ``1`` (an
+    immediate promotion) is a proven win under the no-legal-move draw rule;
+    longer values are used as network features because an opponent can run
+    out of legal moves before the promotion.
     """
     occupied = us | them
     above = _ABOVE_SAME_FILE_T
@@ -1545,7 +1558,7 @@ remaining_play_bound = _remaining_play_bound
 def _unstoppable_winning_move(
     us: int, them: int, ep: int
 ) -> pr.Move | None:
-    """Return a legal move advancing the proven unstoppable passer."""
+    """Return an immediate promotion move for an unstoppable passer."""
     occupied = us | them
     cones = _OWN_INTERCEPT_CONE
     above = _ABOVE_SAME_FILE_T
@@ -1562,7 +1575,7 @@ def _unstoppable_winning_move(
             if dist < own_best:
                 own_best = dist
                 best_sq = square
-    if best_sq < 0:
+    if best_sq < 0 or own_best > 1:
         return None
     opp_lb = 99
     bits = them
@@ -1644,10 +1657,10 @@ def _search_core(
     if control is not None:
         control.tick()
     if us == 0:
-        return 0.0
+        return 0.5
     ep = _canonical_ep(us, them, ep)
-    if them == 0 and not pr.has_legal_move(us, them, ep):
-        return 0.0
+    if not pr.has_legal_move(us, them, ep):
+        return 0.5
     if beta <= 0.0:
         return 0.0
     if alpha >= 1.0:
@@ -1677,15 +1690,20 @@ def _search_core(
                 beta = cached
     if tt_move is None and hints is not None:
         tt_move = hints.get(state_key)
-    if them == 0 or _has_immediate_win(us, them):
+    if _has_immediate_win(us, them):
         if tt is not None and storable:
             if old_entry is None or old_entry[0] != _TT_EXACT:
                 _tt_store(tt, tt_key, (_TT_EXACT, 1.0, None))
         return 1.0
+    if them == 0:
+        if tt is not None and storable:
+            if old_entry is None or old_entry[0] != _TT_EXACT:
+                _tt_store(tt, tt_key, (_TT_EXACT, 0.5, None))
+        return 0.5
     proven_lb = 0.0
     if use_unstoppable:
         win_plies = _unstoppable_win_plies(us, them)
-        if win_plies:
+        if win_plies == 1:
             if discount == 1.0:
                 proven_value = _NEXTAFTER_1
                 if tt is not None and storable:
@@ -1708,7 +1726,7 @@ def _search_core(
                     return proven_lb
                 return cached_leaf
         if not pr.has_legal_move(us, them, ep):
-            return 0.0
+            return 0.5
         if packed is None:
             raw_value = _model_value(model, us, them, ep)
         else:
@@ -1728,8 +1746,8 @@ def _search_core(
     if not moves:
         if tt is not None and storable:
             if old_entry is None or old_entry[0] != _TT_EXACT:
-                _tt_store(tt, tt_key, (_TT_EXACT, 0.0, None))
-        return 0.0
+                _tt_store(tt, tt_key, (_TT_EXACT, 0.5, None))
+        return 0.5
     if tt_move is not None:
         for index, cand in enumerate(moves):
             if cand == tt_move:
@@ -1856,8 +1874,9 @@ def _search_value(
     evaluations, ``discount`` is the per-ply win-delay multiplier, ``tt``
     stores depth, bound flag, value, and a best-move hint per state (bounds
     are only reused at the same depth; the move hint is reused at any depth),
-    ``pvs`` enables principal-variation search, and ``use_unstoppable``
-    enables the proven-winner passer floor.
+    ``pvs`` enables principal-variation search.  ``use_unstoppable`` is
+    retained for API/transposition-key compatibility; no multi-ply passer
+    floor is assumed because no-legal-move positions are draws.
     """
     packed = (
         model._pack_inference()
@@ -1927,7 +1946,7 @@ def _search_move_value(
         return 1.0
     child = pr.make_child(us, them, ep, move)
     if not pr.has_legal_move(*child):
-        return 1.0
+        return 0.5
     opponent = _search_child(
         model, child, depth - 1, alpha, beta, memo, discount, tt, hints
     )
@@ -1961,8 +1980,9 @@ def choose_move(
     With ``search_depth=1`` every legal successor is scored directly by the
     value network.  Deeper settings run iterative-deepening negamax
     alpha-beta with PVS and a transposition table over the same network:
-    each value is the mover's win probability, terminal wins score ``1.0``,
-    and leaves are evaluated with the network.
+    each value is the mover's expected score (win ``1.0``, no-legal-move
+    draw ``0.5``, loss ``0.0``), terminal wins score ``1.0``, and leaves are
+    evaluated with the network.
     ``win_delay_penalty`` discounts values by ``1 - win_delay_penalty`` per
     ply so faster wins score higher.  When ``exact_endgame`` is true and
     ``search_depth > 1``, positions with at most ``EXACT_ENDGAME_MAX_PAWNS``
@@ -2182,8 +2202,8 @@ def choose_move(
                             use_unstoppable=True,
                             control=control,
                         )
-                        if opponent == 0.0 and not pr.has_legal_move(*child):
-                            value = 1.0
+                        if not pr.has_legal_move(*child):
+                            value = 0.5
                         else:
                             value = _discounted_value(opponent, discount)
                             value = min(value, _NEXTAFTER_1)
@@ -2222,7 +2242,7 @@ def _score_child_packed(
 ) -> float:
     child = pr.make_child(us, them, ep, move)
     if not pr.has_legal_move(*child):
-        return 1.0
+        return 0.5
     score = _discounted_value(
         model._predict_packed(position_features(*child), packed),
         discount,
@@ -2393,22 +2413,18 @@ if _njit is not None:
         counter, use_unstoppable, control,
     ):
         if control[0] != 0.0:
-            return _np.int64(-1)
+            return _np.int64(-2)
         counter[0] -= 1
         if counter[0] < 0:
-            return _np.int64(-1)
+            return _np.int64(-2)
         if us == _NB_U64_0:
             return _np.int64(0)
         ep = _NB_CANONICAL_EP(ep, us)
-        if them == _NB_U64_0:
-            return (
-                _np.int64(1)
-                if _NB_HAS_LEGAL_MOVE(us, them, ep)
-                else _np.int64(0)
-            )
+        if not _NB_HAS_LEGAL_MOVE(us, them, ep):
+            return _np.int64(0)
         if _NB_HAS_IMMEDIATE_WIN(us, them):
             return _np.int64(1)
-        if use_unstoppable and _NB_UNSTOPPABLE_WIN_PLIES(us, them) != 0:
+        if use_unstoppable and _NB_UNSTOPPABLE_WIN_PLIES(us, them) == 1:
             return _np.int64(1)
         mask = _NB_U64(tt_hash.shape[0] - 1)
         key = _NB_STATE_HASH(us, them, ep)
@@ -2420,11 +2436,11 @@ if _njit is not None:
                 and tt_them[idx] == them
                 and tt_ep[idx] == ep
             ):
-                return (
-                    _np.int64(1)
-                    if tt_flag[idx] == _np.int8(2)
-                    else _np.int64(0)
-                )
+                if tt_flag[idx] == _np.int8(2):
+                    return _np.int64(1)
+                if tt_flag[idx] == _np.int8(3):
+                    return _np.int64(0)
+                return _np.int64(-1)
             move_code = tt_move[idx]
         moves = _np.empty((64, 3), dtype=_np.uint64)
         num = _NB_GEN_ORDERED(us, them, ep, moves)
@@ -2433,7 +2449,7 @@ if _njit is not None:
             tt_us[idx] = us
             tt_them[idx] = them
             tt_ep[idx] = ep
-            tt_flag[idx] = _np.int8(1)
+            tt_flag[idx] = _np.int8(3)
             tt_move[idx] = _np.int32(-1)
             return _np.int64(0)
         if move_code >= _np.int32(0):
@@ -2453,6 +2469,7 @@ if _njit is not None:
                             moves[0, col] = moves[k, col]
                             moves[k, col] = tmp
                     break
+        has_draw = False
         for k in range(num):
             fb = moves[k, 0]
             tb = moves[k, 1]
@@ -2468,22 +2485,14 @@ if _njit is not None:
             c_us, c_them, c_ep = _NB_APPLY_MOVE(
                 us, them, ep, fb, tb, fl
             )
-            if not _NB_HAS_LEGAL_MOVE(c_us, c_them, c_ep):
-                tt_hash[idx] = key
-                tt_us[idx] = us
-                tt_them[idx] = them
-                tt_ep[idx] = ep
-                tt_flag[idx] = _np.int8(2)
-                tt_move[idx] = _NB_ENCODE_MOVE(fb, tb, fl)
-                return _np.int64(1)
             child = _NB_EXACT_WIN(
                 c_us, c_them, c_ep,
                 tt_hash, tt_us, tt_them, tt_ep, tt_flag, tt_move,
                 counter, use_unstoppable, control,
             )
-            if child < 0:
-                return _np.int64(-1)
-            if child == 0:
+            if child == -2:
+                return _np.int64(-2)
+            if child == -1:
                 tt_hash[idx] = key
                 tt_us[idx] = us
                 tt_them[idx] = them
@@ -2491,15 +2500,20 @@ if _njit is not None:
                 tt_flag[idx] = _np.int8(2)
                 tt_move[idx] = _NB_ENCODE_MOVE(fb, tb, fl)
                 return _np.int64(1)
+            if child == 0:
+                has_draw = True
         tt_hash[idx] = key
         tt_us[idx] = us
         tt_them[idx] = them
         tt_ep[idx] = ep
-        tt_flag[idx] = _np.int8(1)
         tt_move[idx] = _NB_ENCODE_MOVE(
             moves[0, 0], moves[0, 1], moves[0, 2]
         )
-        return _np.int64(0)
+        if has_draw:
+            tt_flag[idx] = _np.int8(3)
+            return _np.int64(0)
+        tt_flag[idx] = _np.int8(1)
+        return _np.int64(-1)
 
     @_njit(nogil=True, cache=True)
     def _NB_LOOKUP_MOVE(
@@ -2589,13 +2603,10 @@ if _njit is not None:
                 result = 0.0
                 immediate = False
                 if us == _NB_U64_0:
-                    result = 0.0
+                    result = 0.5
                     immediate = True
-                elif (
-                    them == _NB_U64_0
-                    and not _NB_HAS_LEGAL_MOVE(us, them, ep)
-                ):
-                    result = 0.0
+                elif not _NB_HAS_LEGAL_MOVE(us, them, ep):
+                    result = 0.5
                     immediate = True
                 elif beta <= 0.0:
                     result = 0.0
@@ -2603,8 +2614,11 @@ if _njit is not None:
                 elif alpha >= 1.0:
                     result = 1.0
                     immediate = True
-                elif them == _NB_U64_0 or _NB_HAS_IMMEDIATE_WIN(us, them):
+                elif _NB_HAS_IMMEDIATE_WIN(us, them):
                     result = 1.0
+                    immediate = True
+                elif them == _NB_U64_0:
+                    result = 0.5
                     immediate = True
                 alpha_orig = alpha
                 beta_orig = beta
@@ -2643,7 +2657,7 @@ if _njit is not None:
                 proven_lb = 0.0
                 if not immediate:
                     win_plies = _NB_UNSTOPPABLE_WIN_PLIES(us, them)
-                    if win_plies:
+                    if win_plies == 1:
                         if discount == 1.0:
                             result = _NEXTAFTER_1
                             immediate = True
@@ -2657,7 +2671,7 @@ if _njit is not None:
                                 alpha = proven_lb
                 if not immediate and depth <= 0:
                     if not _NB_HAS_LEGAL_MOVE(us, them, ep):
-                        result = 0.0
+                        result = 0.5
                     else:
                         _NB_FILL_FEATURES(us, them, ep, scratch_feats)
                         if is_2layer:
@@ -2693,7 +2707,7 @@ if _njit is not None:
                 moves_buf = moves_stack[sp + 1]
                 num_moves = _NB_GEN_ORDERED(us, them, ep, moves_buf)
                 if num_moves == 0:
-                    result = 0.0
+                    result = 0.5
                     if sp == 0:
                         return result
                     sp -= 1
@@ -2770,10 +2784,8 @@ if _njit is not None:
             )
             if child_value < 0.0:
                 return -1.0
-            if child_value == 0.0 and not _NB_HAS_LEGAL_MOVE(
-                c_us, c_them, c_ep
-            ):
-                value = 1.0
+            if not _NB_HAS_LEGAL_MOVE(c_us, c_them, c_ep):
+                value = 0.5
             else:
                 value = (
                     1.0 - child_value
@@ -2942,10 +2954,8 @@ if _njit is not None:
                     if opponent < 0.0:
                         aborted = True
                         break
-                    if opponent == 0.0 and not _NB_HAS_LEGAL_MOVE(
-                        c_us, c_them, c_ep
-                    ):
-                        value = 1.0
+                    if not _NB_HAS_LEGAL_MOVE(c_us, c_them, c_ep):
+                        value = 0.5
                     else:
                         value = (
                             1.0 - opponent

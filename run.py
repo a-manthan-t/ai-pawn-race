@@ -137,12 +137,13 @@ def play_match(
 ) -> int:
     """Run one protocol match with per-line ``timeout`` enforcement.
 
-    Returns ``1`` if White wins, ``2`` if Black wins, or ``-1`` on a timeout,
-    illegal move, premature exit, or match-limit error.  ``max_plies`` caps
-    the game length, ``quiet`` suppresses per-move progress output, and
-    ``startup_timeout`` optionally allows extra time for Black's initial gap
-    announcement and White's first reply (e.g. cold Numba compilation); it
-    defaults to ``timeout``.
+    Returns ``1`` if White wins, ``2`` if Black wins, ``0`` for a draw (no
+    legal move for the side to move), or ``-1`` on a timeout, illegal move,
+    premature exit, or match-limit error.  ``max_plies`` caps the game length,
+    ``quiet`` suppresses per-move progress output, and ``startup_timeout``
+    optionally allows extra time for Black's initial gap announcement and
+    White's first reply (e.g. cold Numba compilation); it defaults to
+    ``timeout``.
     """
     white: subprocess.Popen[str] | None = None
     black: subprocess.Popen[str] | None = None
@@ -196,7 +197,7 @@ def play_match(
             reader = white_lines if turn_white else black_lines
             moves = pr.generate_moves(*state)
             if not moves:
-                winner = 2 if turn_white else 1
+                winner = 0
                 game_over = True
                 break
             start = time.monotonic()
@@ -239,7 +240,7 @@ def play_match(
                 break
             state = pr.make_child(*state, move)
             if not pr.has_legal_move(*state):
-                winner = 1 if turn_white else 2
+                winner = 0
                 game_over = True
                 break
             _write(other, san)
@@ -266,9 +267,9 @@ def play_match(
                     f"{side}: n={len(times)} max={max(times):.3f}s "
                     f"avg={sum(times) / len(times):.3f}s"
                 )
+        result = f"result {label}" + ("" if winner == 0 else " wins")
         print(
-            f"result {label} wins in {moves_played} plies; "
-            + "; ".join(summary),
+            f"{result} in {moves_played} plies; " + "; ".join(summary),
             flush=True,
         )
     return winner
@@ -333,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as exc:
         print(f"run: {exc}", file=sys.stderr)
         return 2
-    return 0 if winner in (1, 2) else 1
+    return 0 if winner in (0, 1, 2) else 1
 
 
 if __name__ == "__main__":

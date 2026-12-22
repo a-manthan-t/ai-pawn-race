@@ -775,6 +775,7 @@ if _HAS_NUMBA:
 
     @njit(inline="always", cache=True)
     def _unstoppable_win_plies_nb(us, them):
+        """Geometric plies to promote an unstoppable passer (0 if none)."""
         occupied = us | them
         own_best = 99
         bits = us
@@ -934,16 +935,18 @@ if _HAS_NUMBA:
         scratch_h1,
     ):
         if us == _U64(0):
-            return 0.0
+            return 0.5
         ep = _canonical_ep_nb(ep, us)
-        if them == _U64(0) and not _has_legal_move_nb(us, them, ep):
-            return 0.0
+        if not _has_legal_move_nb(us, them, ep):
+            return 0.5
         if beta <= 0.0:
             return 0.0
         if alpha >= 1.0:
             return 1.0
-        if them == _U64(0) or _has_immediate_win_nb(us, them):
+        if _has_immediate_win_nb(us, them):
             return 1.0
+        if them == _U64(0):
+            return 0.5
         alpha_orig = alpha
         beta_orig = beta
         storable = alpha_orig >= 0.0 and beta_orig <= 1.0 and alpha_orig < beta_orig
@@ -968,7 +971,7 @@ if _HAS_NUMBA:
                     beta = tt_value
         proven_lb = 0.0
         win_plies = _unstoppable_win_plies_nb(us, them)
-        if win_plies:
+        if win_plies == 1:
             if discount == 1.0:
                 return _NEXTAFTER_1
             exponent = win_plies - 1 if win_plies > 1 else 0
@@ -979,7 +982,7 @@ if _HAS_NUMBA:
                 alpha = proven_lb
         if depth <= 0:
             if not _has_legal_move_nb(us, them, ep):
-                return 0.0
+                return 0.5
             _fill_features_nb(us, them, ep, scratch_feats)
             raw = _mlp_predict_buf_nb(
                 scratch_feats, scratch_h1, W_h, b_h, W_h2, b_h2, W_o, b_o
@@ -999,7 +1002,7 @@ if _HAS_NUMBA:
         moves_buf = moves_stack[stack_idx]
         num_moves = _gen_ordered_nb(us, them, ep, moves_buf)
         if num_moves == 0:
-            return 0.0
+            return 0.5
         if tt_move_code >= np.int32(0):
             code = int(tt_move_code)
             target_from = _U64(1) << _U64(code & 63)
@@ -1042,8 +1045,8 @@ if _HAS_NUMBA:
                         tt_keys, tt_flags, tt_values, tt_moves,
                         moves_stack, stack_idx + 1, scratch_feats, scratch_h1,
                     )
-                    if opponent == 0.0 and not _has_legal_move_nb(c_us, c_them, c_ep):
-                        value = 1.0
+                    if not _has_legal_move_nb(c_us, c_them, c_ep):
+                        value = 0.5
                     else:
                         value = (
                             1.0 - opponent
@@ -1065,8 +1068,8 @@ if _HAS_NUMBA:
                             tt_keys, tt_flags, tt_values, tt_moves,
                             moves_stack, stack_idx + 1, scratch_feats, scratch_h1,
                         )
-                        if opponent == 0.0 and not _has_legal_move_nb(c_us, c_them, c_ep):
-                            value = 1.0
+                        if not _has_legal_move_nb(c_us, c_them, c_ep):
+                            value = 0.5
                         else:
                             value = (
                                 1.0 - opponent
@@ -1083,8 +1086,8 @@ if _HAS_NUMBA:
                             tt_keys, tt_flags, tt_values, tt_moves,
                             moves_stack, stack_idx + 1, scratch_feats, scratch_h1,
                         )
-                        if opponent == 0.0 and not _has_legal_move_nb(c_us, c_them, c_ep):
-                            value = 1.0
+                        if not _has_legal_move_nb(c_us, c_them, c_ep):
+                            value = 0.5
                         else:
                             value = (
                                 1.0 - opponent
@@ -1099,8 +1102,8 @@ if _HAS_NUMBA:
                                     tt_keys, tt_flags, tt_values, tt_moves,
                                     moves_stack, stack_idx + 1, scratch_feats, scratch_h1,
                                 )
-                                if opponent == 0.0 and not _has_legal_move_nb(c_us, c_them, c_ep):
-                                    value = 1.0
+                                if not _has_legal_move_nb(c_us, c_them, c_ep):
+                                    value = 0.5
                                 else:
                                     value = (
                                         1.0 - opponent
@@ -1199,7 +1202,7 @@ if _HAS_NUMBA:
             us, them, ep, from_bit, to_bit, flags
         )
         if not _has_legal_move_nb(c_us, c_them, c_ep):
-            return 1.0
+            return 0.5
         stack_depth = search_depth + 2 if search_depth > 0 else 2
         moves_stack = np.empty((stack_depth, 64, 3), dtype=np.uint64)
         scratch_feats = np.empty(FEATURE_DIM, dtype=np.float64)
@@ -1289,7 +1292,7 @@ if _HAS_NUMBA:
             else:
                 num_moves = _gen_ordered_nb(us, them, ep, moves_buf)
             if num_moves == 0:
-                winner_code = 0 if turn_white else 1
+                winner_code = -1
                 break
             _fill_features_nb(
                 us, them, ep, features_out[game_index, ply]
@@ -1329,7 +1332,7 @@ if _HAS_NUMBA:
                             us, them, ep, from_bit, to_bit, flags
                         )
                         if not _has_legal_move_nb(c_us, c_them, c_ep):
-                            score = 1.0
+                            score = 0.5
                         else:
                             _fill_features_nb(c_us, c_them, c_ep, tmp_feats)
                             value = _mlp_predict_buf_nb(
@@ -1385,10 +1388,10 @@ if _HAS_NUMBA:
                             tmp_feats,
                             scratch_h1,
                         )
-                        if opponent == 0.0 and not _has_legal_move_nb(
+                        if not _has_legal_move_nb(
                             c_us, c_them, c_ep
                         ):
-                            score = 1.0
+                            score = 0.5
                         else:
                             score = (
                                 1.0 - opponent
@@ -1441,7 +1444,7 @@ if _HAS_NUMBA:
                 us, them, ep, from_bit, to_bit, flags
             )
             if not _has_legal_move_nb(us, them, ep):
-                winner_code = 1 if turn_white else 0
+                winner_code = -1
                 break
             turn_white = not turn_white
 
@@ -1943,7 +1946,7 @@ class SelfPlayGame:
 
     gaps: tuple[str, str]
     moves: tuple[pr.Move, ...]
-    winner: bool | None  # True for White, False for Black, None if capped
+    winner: bool | None  # True for White, False for Black, None for draw/cap
     examples: tuple[TrainingExample, ...]
 
 
@@ -1981,9 +1984,9 @@ def self_play_game(
     Each example stores the normalised position and a win-probability target
     for the side to move.  With ``td_lambda=1.0`` and
     ``win_delay_penalty=0.0`` the target is the final outcome (``1.0`` win,
-    ``0.0`` loss, ``0.5`` capped by ``max_plies``).  Smaller lambda values
-    use lambda-returns bootstrapped from the network's own predictions of
-    later positions (``0.0`` is one-step TD).  A positive
+    ``0.0`` loss, ``0.5`` for draws or a game capped by ``max_plies``).
+    Smaller lambda values use lambda-returns bootstrapped from the network's
+    own predictions of later positions (``0.0`` is one-step TD).  A positive
     ``win_delay_penalty`` discounts future plies by ``1 - penalty`` so faster
     wins have higher targets.  Self-play defaults to fast one-ply move
     selection; pass ``search_depth`` to use deeper alpha-beta search.
@@ -1991,7 +1994,7 @@ def self_play_game(
     kernel, which uses its own splitmix RNG stream (seeds and tied-best move
     tie-breaking are not comparable to the pure-Python path) and float leaves
     equivalent within normal tolerance (including the 1-ulp cap below 1.0 for
-    non-immediate proven wins at discount=1).  Both paths generate moves in the same
+    non-terminal moves at discount=1).  Both paths generate moves in the same
     order; only random exploration and random tie-breaking differ.
 
     Raises:
@@ -2066,7 +2069,7 @@ def self_play_game(
     for _ in range(max_plies):
         moves = pr.generate_moves(*state)
         if not moves:
-            winner = not turn_white
+            winner = None
             break
         recorded.append((ai.position_features(*state), turn_white))
         move = ai.choose_move(
@@ -2084,7 +2087,7 @@ def self_play_game(
             break
         state = pr.make_child(*state, move)
         if not pr.has_legal_move(*state):
-            winner = turn_white
+            winner = None
             break
         turn_white = not turn_white
 

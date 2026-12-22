@@ -37,6 +37,7 @@
   .card { background: rgba(20, 27, 39, .88); border: 1px solid rgba(255,255,255,.08); border-radius: 14px; padding: 16px; }
   .status { font-size: 1.05rem; font-weight: 650; min-height: 1.4em; }
   .status .win { color: #7ee787; }
+  .status .draw { color: #d29922; }
   .meta { color: #9fb0c8; font-size: .88rem; margin-top: 6px; }
   .controls { display: flex; flex-wrap: wrap; gap: 8px; }
   button { border: 1px solid rgba(255,255,255,.14); background: #1d2938; color: #e8edf5; border-radius: 9px; padding: 9px 13px; font: inherit; cursor: pointer; }
@@ -94,7 +95,7 @@ document.getElementById("hint").innerHTML =
   "<code>" + lastMove.san + "</code>, " +
   (lastMove.promoted
     ? "promoting a pawn and ending the game."
-    : "leaving the opponent with no legal move.");
+    : "leaving the opponent with no legal move, which is a draw.");
 const files = "abcdefgh";
 const board = document.getElementById("board");
 const statusEl = document.getElementById("status");
@@ -144,7 +145,9 @@ function render() {
     const detail = last.promoted
       ? (last.byWhite ? "White" : "Black") + " promotes with " + last.san
       : (last.byWhite ? "Black" : "White") + " has no legal move after " + last.san;
-    statusEl.innerHTML = '<span class="win">' + GAME.winner + " wins</span> — " + detail;
+    statusEl.innerHTML = GAME.winner === "Draw"
+      ? '<span class="draw">Draw</span> — ' + detail
+      : '<span class="win">' + GAME.winner + " wins</span> — " + detail;
   } else {
     const last = GAME.moves[ply - 1];
     statusEl.textContent = (last.byWhite ? "White" : "Black") + " played " + last.san;
