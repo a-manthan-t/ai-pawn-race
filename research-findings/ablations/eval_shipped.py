@@ -10,6 +10,7 @@ import argparse
 import json
 import math
 import os
+import random
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -193,14 +194,25 @@ def _openings(n_games: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def _play_worker(
-    args: tuple[str, str, str, str, int, int],
+    args: tuple[str, str, str, str, int, int, int, int],
 ) -> dict[str, object]:
-    a_name, a_path, b_name, b_path, depth, n_games = args
+    (
+        a_name,
+        a_path,
+        b_name,
+        b_path,
+        depth,
+        n_games,
+        perturb_plies,
+        perturb_seed,
+    ) = args
     os.environ["NUMBA_NUM_THREADS"] = "1"
     if depth < 1:
         raise ValueError("depth must be a positive integer")
     if n_games < 2 or n_games % 2 != 0:
         raise ValueError("games must be a positive even integer")
+    if perturb_plies < 0:
+        raise ValueError("perturb_plies must be non-negative")
     a_2l, a = _load(Path(a_path))
     b_2l, b = _load(Path(b_path))
     for loaded in (a, b):
@@ -228,13 +240,20 @@ def _play_worker(
         ep = _U64_0
         turn_white = True
         winner_a = -1
-        for _ in range(200):
+        game_rng = random.Random(
+            perturb_seed * 1000003 + (g // 2) * 7919 + 17
+        )
+        for ply in range(200):
             if not pr.has_legal_move(int(us), int(them), int(ep)):
                 is_a_turn = turn_white == (aw[g] == 1)
                 winner_a = 0 if is_a_turn else 1
                 break
             is_a_turn = turn_white == (aw[g] == 1)
-            if (
+            if ply < perturb_plies:
+                legal = pr.generate_moves(int(us), int(them), int(ep))
+                mv = game_rng.choice(legal)
+                fb, tb, fl = _U64(mv[0]), _U64(mv[1]), _U64(mv[2])
+            elif (
                 depth > 1
                 and int(us).bit_count() + int(them).bit_count()
                 <= ai.EXACT_ENDGAME_MAX_PAWNS
@@ -314,6 +333,13 @@ def main() -> int:
     ap.add_argument("--games", type=int, default=128)
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument(
+        "--perturb-plies",
+        type=int,
+        default=0,
+        help="random legal moves for the first N plies (seeded, balanced)",
+    )
+    ap.add_argument("--perturb-seed", type=int, default=1)
     args = ap.parse_args()
     if not args.a:
         ap.error("--a NAME PATH is required")
@@ -321,11 +347,22 @@ def main() -> int:
         ap.error("--depth must be a positive integer")
     if args.games < 2 or args.games % 2 != 0:
         ap.error("--games must be a positive even integer")
+    if args.perturb_plies < 0:
+        ap.error("--perturb-plies must be non-negative")
     b_name, b_path = args.b or (
         "shipped", str(_REPO_ROOT / "ai_model.json")
     )
     tasks = [
-        (name, path, b_name, b_path, args.depth, args.games)
+        (
+            name,
+            path,
+            b_name,
+            b_path,
+            args.depth,
+            args.games,
+            args.perturb_plies,
+            args.perturb_seed,
+        )
         for name, path in args.a
     ]
     results = []
