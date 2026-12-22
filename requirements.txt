@@ -1,0 +1,5 @@
+# Optional training-only acceleration dependencies.
+# Gameplay in ai.py uses only the Python standard library; train.py falls back
+# to pure Python when these packages are not installed.
+numpy==2.5.5
+numba==0.68.1

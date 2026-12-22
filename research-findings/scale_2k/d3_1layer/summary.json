@@ -1,0 +1,25 @@
+{
+  "run_name": "d3_1layer",
+  "arch": "1layer_77_32_1",
+  "search_depth": 3,
+  "generations": 2000,
+  "games_per_generation": 40,
+  "total_games": 80000,
+  "total_examples_fresh": 1901688,
+  "total_examples_with_mirror": 3803376,
+  "wall_seconds": 168.79134374999558,
+  "final_loss": 0.4281851388729764,
+  "last_50_mean_loss": 0.44550653323170125,
+  "white_wins": 43228,
+  "black_wins": 36772,
+  "draws": 0,
+  "numba_threads": 2,
+  "model_path": "/Users/manthan/Desktop/ai-pawn-race/research-findings/scale_2k/d3_1layer/model.json",
+  "checkpoints_dir": "/Users/manthan/Desktop/ai-pawn-race/research-findings/scale_2k/d3_1layer/checkpoints",
+  "checkpoints": [
+    "/Users/manthan/Desktop/ai-pawn-race/research-findings/scale_2k/d3_1layer/checkpoints/model_gen000500.json",
+    "/Users/manthan/Desktop/ai-pawn-race/research-findings/scale_2k/d3_1layer/checkpoints/model_gen001000.json",
+    "/Users/manthan/Desktop/ai-pawn-race/research-findings/scale_2k/d3_1layer/checkpoints/model_gen001500.json",
+    "/Users/manthan/Desktop/ai-pawn-race/research-findings/scale_2k/d3_1layer/checkpoints/model_gen002000.json"
+  ]
+}

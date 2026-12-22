@@ -1,0 +1,61 @@
+# d3_1layer Ablations and Promotion of `c_replay_long`
+
+## Scope
+
+Four ablations were fine-tuned from `research-findings/scale_2k/d3_1layer/model.json`
+(2,000-generation, 77→32→1 version-2 model, depth-3 self-play):
+
+- **A `a_softmax`**: softmax exploration 0.10→0.015, epsilon baseline settings, 1,000 gens, replay 20k.
+- **B `b_ema`**: epsilon exploration 0.05, EMA decay 0.995, 1,000 gens, replay 20k.
+- **C `c_replay_long`**: softmax 0.10→0.015, EMA 0.995, replay 100,000, 1,500 gens (longer d3 schedule).
+- **D `d_d6_polish`**: depth-6 self-play polish, softmax 0.08→0.015, EMA 0.99, low LR 5e-4→1e-4, 50 gens.
+
+All used 40 games/generation, AdamW, `win_delay_penalty=0.0`, cosine LR
+0.001→0.0002 (D: 5e-4→1e-4), `NUMBA_NUM_THREADS=2`, round-robin gaps.
+
+## Training Results
+
+| Run | Wall (s) | Final Loss | Last-50 Loss | Fresh Examples |
+| --- | ---: | ---: | ---: | ---: |
+| `a_softmax` | 222.7 | 0.3389 | 0.3563 | 1,049,854 |
+| `b_ema` | 145.6 | 0.4144 | 0.4158 | 979,249 |
+| `c_replay_long` | 306.1 | 0.3571 | 0.3556 | 1,575,927 |
+| `d_d6_polish` | 409.6 | 0.4292 | 0.4092 | 53,209 |
+
+`c_replay_long` had the best strength/loss trade-off and was promoted to
+`ai_model.json` (50,084 bytes, version 2, hidden width 32).
+
+## Evaluation (Fixed Shipped-Settings Evaluator)
+
+Evaluator: `eval_shipped.py`, search depth 6, `win_delay_penalty=0.02`,
+`exact_endgame=True`, balanced 128-game matches (all 64 gap pairs × both
+colours). Numba root move selection was parity-checked against
+`ai.choose_move` on 60 random position/depth cases (0 mismatches) after
+fixing a root reorder return bug found in review.
+
+| Match | Result (A–B) | A Win % | 95% CI |
+| --- | ---: | ---: | --- |
+| `c_replay_long` vs `base_d3l1` | 74–54 | 57.8% | [49.2, 66.0] |
+| `c_replay_long` vs `d3_2layer` (v3) | 73–55 | 57.0% | [48.4, 65.3] |
+| `c_replay_long` vs `a_softmax` | 69–59 | 53.9% | [45.3, 62.3] |
+| `c_replay_long` vs `b_ema` | 74–54 | 57.8% | [49.2, 66.0] |
+| `c_replay_long` vs `d_d6_polish` | 73–55 | 57.0% | [48.4, 65.3] |
+| `c_g500` vs `c_final` | 59–69 | 46.1% | [37.7, 54.7] |
+| `c_g1000` vs `c_final` | 60–68 | 46.9% | [38.4, 55.5] |
+
+All comparisons above use the fixed evaluator. Earlier ad-hoc numbers
+produced before that fix and before the old shipped model was replaced are
+discarded. The retained closest prior v3 candidate, `d3_2layer`, is beaten
+57.0% by the promoted model.
+
+## Gameplay Changes
+
+- `ai.py`: accepts model schema version 2 (one hidden layer) and version 3;
+  persistent per-game TT/hints/leaf memo in `make_chooser` with bounded
+  quarter-eviction; cooperative cancellation and per-move time limits
+  (default 3s, iterative deepening returns last completed depth); background
+  pondering on the opponent's turn with cleanup before each own move;
+  `ai.py play` enables pondering and accepts `--time-limit`/`--no-ponder`.
+- `run.py`: timed two-process protocol referee with 5s default timeout,
+  background queue line reader, move validation, and clean process teardown.
+- `game.html`: regenerated 28-ply self-play demo from the promoted model.

@@ -1,0 +1,77 @@
+=== 1. Validating models and checkpoints ===
+  [OK] shipped_v3: /Users/manthan/Desktop/ai-pawn-race/ai_model.json (2-layer, finite)
+  [OK] d1_2layer: /Users/manthan/Desktop/ai-pawn-race/research-findings/scale_2k/d1_2layer/model.json (2-layer, 70780 bytes, finite)
+    [OK] g500: 71300 bytes
+    [OK] g1000: 70888 bytes
+    [OK] g1500: 70885 bytes
+    [OK] g2000: 70780 bytes
+  [OK] d3_2layer: /Users/manthan/Desktop/ai-pawn-race/research-findings/scale_2k/d3_2layer/model.json (2-layer, 71029 bytes, finite)
+    [OK] g500: 71332 bytes
+    [OK] g1000: 71091 bytes
+    [OK] g1500: 71017 bytes
+    [OK] g2000: 71029 bytes
+  [OK] d1_1layer: /Users/manthan/Desktop/ai-pawn-race/research-findings/scale_2k/d1_1layer/model.json (1-layer, 49944 bytes, finite)
+    [OK] g500: 50252 bytes
+    [OK] g1000: 49967 bytes
+    [OK] g1500: 49954 bytes
+    [OK] g2000: 49944 bytes
+  [OK] d3_1layer: /Users/manthan/Desktop/ai-pawn-race/research-findings/scale_2k/d3_1layer/model.json (1-layer, 50078 bytes, finite)
+    [OK] g500: 50306 bytes
+    [OK] g1000: 50102 bytes
+    [OK] g1500: 50017 bytes
+    [OK] g2000: 50078 bytes
+
+=== 2. Search parity check ===
+[PARITY] Numba search vs ai._search_value (d1/d3/d4, 20 pos): max_diff=2.220e-16
+
+=== 3. Finals vs shipped ai_model.json ===
+  d1 d1_2layer  vs shipped_v3 (128g):  66- 62 (draws=0)   51.6%  [7.63s]
+  d1 d3_2layer  vs shipped_v3 (128g):  50- 78 (draws=0)   39.1%  [0.03s]
+  d1 d1_1layer  vs shipped_v3 (128g):  71- 57 (draws=0)   55.5%  [0.02s]
+  d1 d3_1layer  vs shipped_v3 (128g):  53- 75 (draws=0)   41.4%  [0.02s]
+  d3 d1_2layer  vs shipped_v3 (128g):  66- 62 (draws=0)   51.6%  [0.79s]
+  d3 d3_2layer  vs shipped_v3 (128g):  79- 49 (draws=0)   61.7%  [0.74s]
+  d3 d1_1layer  vs shipped_v3 (128g):  66- 62 (draws=0)   51.6%  [0.60s]
+  d3 d3_1layer  vs shipped_v3 (128g):  77- 51 (draws=0)   60.2%  [0.64s]
+  d4 d1_2layer  vs shipped_v3 ( 64g):  36- 28 (draws=0)   56.2%  [1.48s]
+  d4 d3_2layer  vs shipped_v3 ( 64g):  39- 25 (draws=0)   60.9%  [1.41s]
+  d4 d1_1layer  vs shipped_v3 ( 64g):  27- 37 (draws=0)   42.2%  [1.25s]
+  d4 d3_1layer  vs shipped_v3 ( 64g):  35- 29 (draws=0)   54.7%  [1.24s]
+  d6 d1_2layer  vs shipped_v3 ( 64g):  34- 30 (draws=0)   53.1%  [20.49s]
+  d6 d3_2layer  vs shipped_v3 ( 64g):  29- 35 (draws=0)   45.3%  [18.83s]
+  d6 d1_1layer  vs shipped_v3 ( 64g):  33- 31 (draws=0)   51.6%  [16.07s]
+  d6 d3_1layer  vs shipped_v3 ( 64g):  34- 30 (draws=0)   53.1%  [15.88s]
+
+=== 4. Round-robin between new final models ===
+  d3 d1_2layer  vs d3_2layer  (64g): 31-33 (draws=0)   48.4%  [0.38s]
+  d3 d1_2layer  vs d1_1layer  (64g): 29-35 (draws=0)   45.3%  [0.33s]
+  d3 d1_2layer  vs d3_1layer  (64g): 27-37 (draws=0)   42.2%  [0.33s]
+  d3 d3_2layer  vs d1_1layer  (64g): 33-31 (draws=0)   51.6%  [0.31s]
+  d3 d3_2layer  vs d3_1layer  (64g): 28-36 (draws=0)   43.8%  [0.32s]
+  d3 d1_1layer  vs d3_1layer  (64g): 24-40 (draws=0)   37.5%  [0.26s]
+  d4 d1_2layer  vs d3_2layer  (64g): 30-34 (draws=0)   46.9%  [1.44s]
+  d4 d1_2layer  vs d1_1layer  (64g): 33-31 (draws=0)   51.6%  [1.26s]
+  d4 d1_2layer  vs d3_1layer  (64g): 27-37 (draws=0)   42.2%  [1.29s]
+  d4 d3_2layer  vs d1_1layer  (64g): 32-32 (draws=0)   50.0%  [1.17s]
+  d4 d3_2layer  vs d3_1layer  (64g): 34-30 (draws=0)   53.1%  [1.15s]
+  d4 d1_1layer  vs d3_1layer  (64g): 32-32 (draws=0)   50.0%  [0.98s]
+
+=== 5. Checkpoint progression (gen2000 vs gen500/1000/1500 @ d3, 64g) ===
+  d1_2layer  g2000 vs g 500: 41-23 ( 64.1%) | g 500 vs shipped: 23-41 ( 35.9%) [0.78s]
+  d1_2layer  g2000 vs g1000: 42-22 ( 65.6%) | g1000 vs shipped: 32-32 ( 50.0%) [0.78s]
+  d1_2layer  g2000 vs g1500: 37-27 ( 57.8%) | g1500 vs shipped: 37-27 ( 57.8%) [0.80s]
+  d3_2layer  g2000 vs g 500: 44-20 ( 68.8%) | g 500 vs shipped: 23-41 ( 35.9%) [0.77s]
+  d3_2layer  g2000 vs g1000: 41-23 ( 64.1%) | g1000 vs shipped: 27-37 ( 42.2%) [0.75s]
+  d3_2layer  g2000 vs g1500: 38-26 ( 59.4%) | g1500 vs shipped: 34-30 ( 53.1%) [0.73s]
+  d1_1layer  g2000 vs g 500: 48-16 ( 75.0%) | g 500 vs shipped: 21-43 ( 32.8%) [0.56s]
+  d1_1layer  g2000 vs g1000: 36-28 ( 56.2%) | g1000 vs shipped: 30-34 ( 46.9%) [0.58s]
+  d1_1layer  g2000 vs g1500: 41-23 ( 64.1%) | g1500 vs shipped: 33-31 ( 51.6%) [0.55s]
+  d3_1layer  g2000 vs g 500: 48-16 ( 75.0%) | g 500 vs shipped: 25-39 ( 39.1%) [0.58s]
+  d3_1layer  g2000 vs g1000: 42-22 ( 65.6%) | g1000 vs shipped: 22-42 ( 34.4%) [0.58s]
+  d3_1layer  g2000 vs g1500: 28-36 ( 43.8%) | g1500 vs shipped: 32-32 ( 50.0%) [0.58s]
+
+=== 6. Pure-Python leaf inference speed (100k leaves) ===
+  Net only:  1-layer=1537.6 ms/100k, 2-layer=2415.8 ms/100k (1.57x faster)
+  Full leaf: 1-layer=2358.3 ms/100k, 2-layer=3218.7 ms/100k (1.36x faster)
+
+Saved evaluation results to /Users/manthan/Desktop/ai-pawn-race/research-findings/scale_2k/eval_results.json

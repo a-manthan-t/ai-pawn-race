@@ -1,0 +1,25 @@
+{
+  "run_name": "b_ema",
+  "arch": "1layer_77_32_1",
+  "search_depth": 3,
+  "generations": 1000,
+  "games_per_generation": 40,
+  "total_games": 40000,
+  "total_examples_fresh": 979249,
+  "total_examples_with_mirror": 1958498,
+  "wall_seconds": 145.6174254159996,
+  "final_loss": 0.4143520699208302,
+  "last_50_mean_loss": 0.41584136384322995,
+  "white_wins": 22853,
+  "black_wins": 17147,
+  "draws": 0,
+  "numba_threads": 2,
+  "model_path": "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/b_ema/model.json",
+  "checkpoints_dir": "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/b_ema/checkpoints",
+  "checkpoints": [
+    "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/b_ema/checkpoints/model_gen000250.json",
+    "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/b_ema/checkpoints/model_gen000500.json",
+    "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/b_ema/checkpoints/model_gen000750.json",
+    "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/b_ema/checkpoints/model_gen001000.json"
+  ]
+}

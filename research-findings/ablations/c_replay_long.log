@@ -1,0 +1,9 @@
+Starting 1-layer training: gens=1500, games/gen=40, depth=3, hidden=32, threads=2, tt_size=524288
+gen    1/1500: examples=1037 loss=0.4328 W/B/D=23/17/0 eps=0.050 temp=0.100 lr=0.00100 elapsed=12.3s eta=18432.2s
+gen  250/1500: examples=1085 loss=0.4065 W/B/D=19/21/0 eps=0.050 temp=0.086 lr=0.00095 elapsed=68.4s eta=342.0s
+gen  500/1500: examples=1083 loss=0.3946 W/B/D=25/15/0 eps=0.050 temp=0.072 lr=0.00080 elapsed=121.1s eta=242.2s
+gen  750/1500: examples=1038 loss=0.3761 W/B/D=24/16/0 eps=0.050 temp=0.058 lr=0.00060 elapsed=168.2s eta=168.2s
+gen 1000/1500: examples=1091 loss=0.3827 W/B/D=17/23/0 eps=0.050 temp=0.043 lr=0.00040 elapsed=213.8s eta=106.9s
+gen 1250/1500: examples=1071 loss=0.3623 W/B/D=15/25/0 eps=0.050 temp=0.029 lr=0.00025 elapsed=264.8s eta=53.0s
+gen 1500/1500: examples=1038 loss=0.3571 W/B/D=20/20/0 eps=0.050 temp=0.015 lr=0.00020 elapsed=306.1s eta=0.0s
+DONE c_replay_long: wall=306.09s final_loss=0.3571 total_examples=1575927

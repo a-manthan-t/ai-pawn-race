@@ -1,26 +1,22 @@
-"""AlphaZero-style self-play value network for Pawn Race.
+"""Pawn Race value-network engine and gameplay search.
 
-The model is a tiny one-hidden-layer MLP that maps a normalised position
-(``us``, ``them``, ``ep``) to the probability that the side to move wins,
-in ``[0, 1]``.  Move selection uses an alpha-beta search (six plies by
-default at play time) with the network as the leaf evaluator; with
-``search_depth=1`` it evaluates every legal successor position and picks the
-one with the highest win probability for the mover.
+The model is a tiny MLP (version 3 with two hidden layers or version 2 with
+one) that maps a normalised position (``us``, ``them``, ``ep``) to the
+probability that the side to move wins, in ``[0, 1]``.  Move selection uses
+an iterative-deepening alpha-beta search (six plies by default at play time)
+with principal-variation search, a per-game transposition table, a move time
+limit, background pondering on the opponent's turn, and the network as the
+leaf evaluator; with ``search_depth=1`` it evaluates every legal successor
+position and picks the one with the highest win probability for the mover.
 
-Training is self-play reinforcement learning: the network plays games
-against itself with epsilon-greedy exploration, labels visited positions
-with lambda-returns (TD(lambda); lambda=1.0 is Monte Carlo), stores mirrored
-positions in a replay buffer, and fits its predictions with AdamW.
+When playing Black, the AI also chooses the starting position from the 32
+canonical gap pairs with mirror averaging and a shared transposition table.
+Self-play training lives in :mod:`train`.
 
 Command-line usage::
 
-    python3 ai.py train --generations 20 --games 30 --model ai_model.json
     python3 ai.py play W --model ai_model.json
     python3 ai.py play B --model ai_model.json
-
-When playing Black, the AI also chooses the starting position: it evaluates
-all 64 combinations of missing White and Black pawn files from Black's
-perspective and announces the best pair.
 """
 
 from __future__ import annotations
@@ -30,12 +26,14 @@ import json
 import math
 import os
 import random
-import shutil
 import sys
 import tempfile
+import threading
 import time
+import traceback
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 
 import pawnrace as pr
@@ -46,7 +44,8 @@ FEATURE_DIM = 77
 DEFAULT_SEARCH_DEPTH = 6
 DEFAULT_GAP_SEARCH_DEPTH = 2
 DEFAULT_WIN_DELAY_PENALTY = 0.02
-_PROGRESS_LINE_WIDTH = 78
+DEFAULT_MOVE_TIME_LIMIT = 3.0
+DEFAULT_PONDER_MAX_DEPTH = 10
 
 Features = tuple[float, ...]
 
@@ -73,6 +72,14 @@ def _build_passed_masks() -> tuple[tuple[int, ...], tuple[int, ...]]:
     return tuple(ahead), tuple(behind)
 
 
+def _canonical_ep(us: int, them: int, ep: int) -> int:
+    """Return ``ep`` only when the side to move can legally capture on it."""
+    if not ep:
+        return 0
+    sources = ((ep & pr.NOT_FILE_H) >> 7) | ((ep & pr.NOT_FILE_A) >> 9)
+    return ep if (sources & us) else 0
+
+
 _PASSED_AHEAD, _PASSED_BEHIND = _build_passed_masks()
 _ABOVE_SAME_FILE: list[int] = []
 _BELOW_SAME_FILE: list[int] = []
@@ -87,6 +94,24 @@ for _square in range(64):
 _ABOVE_SAME_FILE_T = tuple(_ABOVE_SAME_FILE)
 _BELOW_SAME_FILE_T = tuple(_BELOW_SAME_FILE)
 
+PASSED_AHEAD = _PASSED_AHEAD
+PASSED_BEHIND = _PASSED_BEHIND
+ABOVE_SAME_FILE = _ABOVE_SAME_FILE_T
+BELOW_SAME_FILE = _BELOW_SAME_FILE_T
+OWN_PROGRESS = _OWN_PROGRESS
+OPP_PROGRESS = _OPP_PROGRESS
+
+
+_INV_6 = 1.0 / 6.0
+_INV_7 = 1.0 / 7.0
+_INV_8 = 1.0 / 8.0
+_INV_15 = 1.0 / 15.0
+_INV_42 = 1.0 / 42.0
+_NEXTAFTER_1 = math.nextafter(1.0, 0.0)
+MODEL_VERSION = 3
+ONE_LAYER_MODEL_VERSION = 2
+MAX_DIMENSION = 1024
+
 
 def position_features(us: int, them: int, ep: int) -> Features:
     """Encode a normalised position as a fixed-length feature vector.
@@ -97,51 +122,54 @@ def position_features(us: int, them: int, ep: int) -> Features:
     threat, en passant, and tactical indicators (capturable, hanging,
     blocked, and advanceable pawns, promotion-ready pawns, and race distance).
     """
+    ep = _canonical_ep(us, them, ep)
     occupied = us | them
-    features: list[float] = []
-    own_present: list[bool] = []
-    opp_present: list[bool] = []
+    not_file_a = pr.NOT_FILE_A
+    not_file_h = pr.NOT_FILE_H
+    full = pr.FULL
+    rank_2 = pr.RANK_2
+    rank_7 = pr.RANK_7
+    own_prog_tbl = _OWN_PROGRESS
+    opp_prog_tbl = _OPP_PROGRESS
+    inv_6 = _INV_6
+    inv_7 = _INV_7
+    inv_8 = _INV_8
+    inv_15 = _INV_15
+    inv_42 = _INV_42
+
+    features = [0.0] * FEATURE_DIM
+    own_files = 0
+    opp_files = 0
     own_stacked = 0
     opp_stacked = 0
+    idx = 0
+    file_bit = 1
     for file_mask in _FILE_MASKS:
         own_file = us & file_mask
         opp_file = them & file_mask
-        has_own = bool(own_file)
-        has_opp = bool(opp_file)
-        own_present.append(has_own)
-        opp_present.append(has_opp)
-        if own_file & (own_file - 1):
-            own_stacked += 1
-        if opp_file & (opp_file - 1):
-            opp_stacked += 1
-        features.append(1.0 if has_own else 0.0)
-        features.append(1.0 if has_opp else 0.0)
-        if has_own:
-            square = own_file.bit_length() - 1
-            features.append(_OWN_PROGRESS[square] / 6.0)
-        else:
-            features.append(0.0)
-        if has_opp:
-            low_bit = opp_file & -opp_file
-            square = low_bit.bit_length() - 1
-            features.append(_OPP_PROGRESS[square] / 6.0)
-        else:
-            features.append(0.0)
+        if own_file:
+            own_files |= file_bit
+            if own_file & (own_file - 1):
+                own_stacked += 1
+            features[idx] = 1.0
+            features[idx + 2] = own_prog_tbl[own_file.bit_length() - 1] * inv_6
+        if opp_file:
+            opp_files |= file_bit
+            if opp_file & (opp_file - 1):
+                opp_stacked += 1
+            features[idx + 1] = 1.0
+            features[idx + 3] = (
+                opp_prog_tbl[(opp_file & -opp_file).bit_length() - 1] * inv_6
+            )
+        idx += 4
+        file_bit <<= 1
 
-    own_isolated = sum(
-        1
-        for f, present in enumerate(own_present)
-        if present
-        and not (f > 0 and own_present[f - 1])
-        and not (f < 7 and own_present[f + 1])
-    )
-    opp_isolated = sum(
-        1
-        for f, present in enumerate(opp_present)
-        if present
-        and not (f > 0 and opp_present[f - 1])
-        and not (f < 7 and opp_present[f + 1])
-    )
+    own_isolated = (
+        own_files & ~((own_files << 1) | (own_files >> 1))
+    ).bit_count()
+    opp_isolated = (
+        opp_files & ~((opp_files << 1) | (opp_files >> 1))
+    ).bit_count()
 
     own_count = us.bit_count()
     opp_count = them.bit_count()
@@ -156,19 +184,24 @@ def position_features(us: int, them: int, ep: int) -> Features:
     own_passed_min = 8
     opp_passed_min = 8
 
+    passed_ahead = _PASSED_AHEAD
+    passed_behind = _PASSED_BEHIND
+    above_same = _ABOVE_SAME_FILE_T
+    below_same = _BELOW_SAME_FILE_T
+
     bits = us
     while bits:
         bit = bits & -bits
         bits ^= bit
         square = bit.bit_length() - 1
-        progress = _OWN_PROGRESS[square]
+        progress = own_prog_tbl[square]
         own_progress += progress
         if progress > own_max:
             own_max = progress
-        passed = not (them & _PASSED_AHEAD[square])
+        passed = not (them & passed_ahead[square])
         if passed:
             own_passed += 1
-        if not (occupied & _ABOVE_SAME_FILE_T[square]):
+        if not (occupied & above_same[square]):
             rank = square >> 3
             distance = 7 - rank
             if rank == 1:
@@ -183,14 +216,14 @@ def position_features(us: int, them: int, ep: int) -> Features:
         bit = bits & -bits
         bits ^= bit
         square = bit.bit_length() - 1
-        progress = _OPP_PROGRESS[square]
+        progress = opp_prog_tbl[square]
         opp_progress += progress
         if progress > opp_max:
             opp_max = progress
-        passed = not (us & _PASSED_BEHIND[square])
+        passed = not (us & passed_behind[square])
         if passed:
             opp_passed += 1
-        if not (occupied & _BELOW_SAME_FILE_T[square]):
+        if not (occupied & below_same[square]):
             rank = square >> 3
             distance = rank
             if rank == 6:
@@ -200,142 +233,94 @@ def position_features(us: int, them: int, ep: int) -> Features:
             if passed and distance < opp_passed_min:
                 opp_passed_min = distance
 
-    own_promo = (us & pr.RANK_7).bit_count()
-    opp_promo = (them & pr.RANK_2).bit_count()
-    features.extend(
-        (
-            own_count / 7.0,
-            opp_count / 7.0,
-            (own_count - opp_count) / 7.0,
-            own_progress / 42.0,
-            opp_progress / 42.0,
-            (own_progress - opp_progress) / 42.0,
-            own_max / 6.0,
-            opp_max / 6.0,
-            own_passed / 7.0,
-            opp_passed / 7.0,
-            own_promo / 7.0,
-            opp_promo / 7.0,
-            1.0 if ep else 0.0,
-        )
-    )
+    occ_down = occupied >> 8
+    occ_up = (occupied << 8) & full
+    occ_down2 = occupied >> 16
+    occ_up2 = (occupied << 16) & full
 
-    own_attacks = (
-        ((us & ~pr.FILE_H) << 9) | ((us & ~pr.FILE_A) << 7)
-    ) & pr.FULL
-    opp_attacks = ((them & ~pr.FILE_A) >> 9) | (
-        (them & ~pr.FILE_H) >> 7
-    )
+    own_attacks = ((us & not_file_h) << 9) | ((us & not_file_a) << 7)
+    opp_attacks = ((them & not_file_a) >> 9) | ((them & not_file_h) >> 7)
     own_capturable = own_attacks & them
     opp_capturable = opp_attacks & us
-    own_hanging = opp_capturable & ~own_attacks
-    opp_hanging = own_capturable & ~opp_attacks
-    own_trade = opp_capturable & own_attacks
-    opp_trade = own_capturable & opp_attacks
-    own_blocked = us & (occupied >> 8)
-    opp_blocked = them & ((occupied << 8) & pr.FULL)
-    own_advanceable = us & ~(occupied >> 8)
-    opp_advanceable = them & ~((occupied << 8) & pr.FULL)
-    own_promo_ready = (
-        us & pr.RANK_7 & ~(occupied >> 8)
-    ).bit_count()
-    opp_promo_ready = (
-        them & pr.RANK_2 & ~((occupied << 8) & pr.FULL)
-    ).bit_count()
-    ep_capture = 0.0
+    own_adv = us & ~occ_down
+    opp_adv = them & ~occ_up
+    own_adv_c = own_adv.bit_count()
+    opp_adv_c = opp_adv.bit_count()
+    own_double = (us & rank_2 & ~occ_down & ~occ_down2).bit_count()
+    opp_double = (them & rank_7 & ~occ_up & ~occ_up2).bit_count()
+    own_race = (own_max + (1 if own_max == 0 and own_double else 0)) * inv_6
+    opp_race = (opp_max + (1 if opp_max == 0 and opp_double else 0)) * inv_6
+    own_capture_moves = (
+        (((us & not_file_a) << 7) & them).bit_count()
+        + (((us & not_file_h) << 9) & them).bit_count()
+    )
+    opp_capture_moves = (
+        (((them & not_file_a) >> 9) & us).bit_count()
+        + (((them & not_file_h) >> 7) & us).bit_count()
+    )
+    ep_flag = 0.0
+    ep_moves = 0
     if ep:
-        ep_sources = ((ep & pr.NOT_FILE_H) >> 7) | (
-            (ep & pr.NOT_FILE_A) >> 9
+        # `ep` is already canonicalised, so at least one EP capture is legal.
+        ep_flag = 1.0
+        ep_moves = (
+            (((ep & not_file_h) >> 7) & us).bit_count()
+            + (((ep & not_file_a) >> 9) & us).bit_count()
         )
-        if ep_sources & us:
-            ep_capture = 1.0
-    own_can_double = bool(
-        us
-        & pr.RANK_2
-        & ~(occupied >> 8)
-        & ~(occupied >> 16)
-        & pr.FULL
-    )
-    opp_can_double = bool(
-        them
-        & pr.RANK_7
-        & ~((occupied << 8) & pr.FULL)
-        & ~((occupied << 16) & pr.FULL)
-    )
-    own_race = (own_max + (1 if own_max == 0 and own_can_double else 0)) / 6.0
-    opp_race = (opp_max + (1 if opp_max == 0 and opp_can_double else 0)) / 6.0
-    own_double = (
-        us & pr.RANK_2 & ~(occupied >> 8) & ~(occupied >> 16)
-    ).bit_count()
-    opp_double = (
-        them & pr.RANK_7 & ~(occupied << 8) & ~(occupied << 16)
-        & pr.FULL
-    ).bit_count()
-    own_defended = (us & own_attacks).bit_count()
-    opp_defended = (them & opp_attacks).bit_count()
-    own_mobility = (
-        own_advanceable.bit_count()
-        + own_double
-        + own_capturable.bit_count()
-        + (1 if ep_capture else 0)
-    )
-    opp_mobility = (
-        opp_advanceable.bit_count()
-        + opp_double
-        + opp_capturable.bit_count()
-    )
+    own_mobility = own_adv_c + own_double + own_capture_moves + ep_moves
+    opp_mobility = opp_adv_c + opp_double + opp_capture_moves
     own_wins_race = (
         1.0
-        if own_race_min <= opp_race_min and own_race_min < 8
+        if own_passed_min <= opp_passed_min and own_passed_min < 8
         else 0.0
     )
-    features.extend(
-        (
-            own_capturable.bit_count() / 7.0,
-            opp_capturable.bit_count() / 7.0,
-            own_hanging.bit_count() / 7.0,
-            opp_hanging.bit_count() / 7.0,
-            own_blocked.bit_count() / 7.0,
-            opp_blocked.bit_count() / 7.0,
-            own_advanceable.bit_count() / 7.0,
-            opp_advanceable.bit_count() / 7.0,
-            own_promo_ready / 7.0,
-            opp_promo_ready / 7.0,
-            ep_capture,
-            own_race,
-            opp_race,
-            own_trade.bit_count() / 7.0,
-            opp_trade.bit_count() / 7.0,
-            own_defended / 7.0,
-            opp_defended / 7.0,
-            own_double / 7.0,
-            opp_double / 7.0,
-            own_race_min / 7.0,
-            opp_race_min / 7.0,
-            (opp_race_min - own_race_min) / 7.0,
-            own_wins_race,
-            own_passed_min / 7.0,
-            opp_passed_min / 7.0,
-            (opp_passed_min - own_passed_min) / 7.0,
-            own_mobility / 15.0,
-            opp_mobility / 15.0,
-            own_stacked / 8.0,
-            opp_stacked / 8.0,
-            own_isolated / 8.0,
-            opp_isolated / 8.0,
-        )
-    )
+
+    features[32] = own_count * inv_7
+    features[33] = opp_count * inv_7
+    features[34] = (own_count - opp_count) * inv_7
+    features[35] = own_progress * inv_42
+    features[36] = opp_progress * inv_42
+    features[37] = (own_progress - opp_progress) * inv_42
+    features[38] = own_max * inv_6
+    features[39] = opp_max * inv_6
+    features[40] = own_passed * inv_7
+    features[41] = opp_passed * inv_7
+    features[42] = (us & rank_7).bit_count() * inv_7
+    features[43] = (them & rank_2).bit_count() * inv_7
+    features[44] = ep_flag
+    features[45] = own_capturable.bit_count() * inv_7
+    features[46] = opp_capturable.bit_count() * inv_7
+    features[47] = (opp_capturable & ~own_attacks).bit_count() * inv_7
+    features[48] = (own_capturable & ~opp_attacks).bit_count() * inv_7
+    features[49] = (us & occ_down).bit_count() * inv_7
+    features[50] = (them & occ_up).bit_count() * inv_7
+    features[51] = own_adv_c * inv_7
+    features[52] = opp_adv_c * inv_7
+    features[53] = (us & rank_7 & ~occ_down).bit_count() * inv_7
+    features[54] = (them & rank_2 & ~occ_up).bit_count() * inv_7
+    features[55] = ep_flag
+    features[56] = own_race
+    features[57] = opp_race
+    features[58] = (opp_capturable & own_attacks).bit_count() * inv_7
+    features[59] = (own_capturable & opp_attacks).bit_count() * inv_7
+    features[60] = (us & own_attacks).bit_count() * inv_7
+    features[61] = (them & opp_attacks).bit_count() * inv_7
+    features[62] = own_double * inv_7
+    features[63] = opp_double * inv_7
+    features[64] = own_race_min * inv_7
+    features[65] = opp_race_min * inv_7
+    features[66] = (opp_race_min - own_race_min) * inv_7
+    features[67] = own_wins_race
+    features[68] = own_passed_min * inv_7
+    features[69] = opp_passed_min * inv_7
+    features[70] = (opp_passed_min - own_passed_min) * inv_7
+    features[71] = own_mobility * inv_15
+    features[72] = opp_mobility * inv_15
+    features[73] = own_stacked * inv_8
+    features[74] = opp_stacked * inv_8
+    features[75] = own_isolated * inv_8
+    features[76] = opp_isolated * inv_8
     return tuple(features)
-
-
-def _mirror_features(features: Sequence[float]) -> Features:
-    """Mirror the eight per-file feature blocks (a<->h) of a position."""
-    mirrored: list[float] = []
-    for block in range(7, -1, -1):
-        start = block * 4
-        mirrored.extend(features[start : start + 4])
-    mirrored.extend(features[32:])
-    return tuple(mirrored)
 
 
 def _sigmoid(logit: float) -> float:
@@ -343,6 +328,10 @@ def _sigmoid(logit: float) -> float:
         return 1.0 / (1.0 + math.exp(-logit))
     exp = math.exp(logit)
     return exp / (1.0 + exp)
+
+
+sigmoid = _sigmoid
+_DEFAULT_SIGMOID = sigmoid
 
 
 def _as_int(value: object, name: str) -> int:
@@ -361,6 +350,9 @@ def _as_float(value: object, name: str) -> float:
     if not math.isfinite(result):
         raise ValueError(f"{name} must be finite")
     return result
+
+
+as_float = _as_float
 
 
 def _as_vector(value: object, name: str) -> list[float]:
@@ -383,12 +375,14 @@ def _as_matrix(value: object, name: str) -> list[list[float]]:
 
 @dataclass
 class ValueNetwork:
-    """A one-hidden-layer MLP predicting side-to-move win probability."""
+    """A two-hidden-layer MLP predicting side-to-move win probability."""
 
     input_dim: int
     hidden_dim: int
     hidden_weights: list[list[float]]
     hidden_bias: list[float]
+    hidden2_weights: list[list[float]]
+    hidden2_bias: list[float]
     output_weights: list[float]
     output_bias: float
 
@@ -405,11 +399,23 @@ class ValueNetwork:
         Raises:
             ValueError: If ``input_dim`` or ``hidden_dim`` is not positive.
         """
+        input_dim = _as_int(input_dim, "input_dim")
+        hidden_dim = _as_int(hidden_dim, "hidden_dim")
         if input_dim <= 0 or hidden_dim <= 0:
             raise ValueError("input_dim and hidden_dim must be positive")
+        if input_dim > MAX_DIMENSION or hidden_dim > MAX_DIMENSION:
+            raise ValueError(
+                f"input_dim and hidden_dim must be <= {MAX_DIMENSION}"
+            )
         rng = random.Random(seed)
-        hidden_limit = math.sqrt(6.0 / (input_dim + hidden_dim))
-        output_limit = math.sqrt(6.0 / (hidden_dim + 1))
+        try:
+            hidden_limit = math.sqrt(6.0 / (input_dim + hidden_dim))
+            hidden2_limit = math.sqrt(6.0 / (2 * hidden_dim))
+            output_limit = math.sqrt(6.0 / (hidden_dim + 1))
+        except OverflowError as exc:
+            raise ValueError(
+                "input_dim and hidden_dim are too large"
+            ) from exc
         return cls(
             input_dim=input_dim,
             hidden_dim=hidden_dim,
@@ -425,18 +431,43 @@ class ValueNetwork:
                 rng.uniform(-output_limit, output_limit)
                 for _ in range(hidden_dim)
             ],
+            hidden2_weights=[
+                [
+                    rng.uniform(-hidden2_limit, hidden2_limit)
+                    for _ in range(hidden_dim)
+                ]
+                for _ in range(hidden_dim)
+            ],
+            hidden2_bias=[0.0] * hidden_dim,
             output_bias=0.0,
         )
 
     def _validate(self) -> None:
         if self.input_dim <= 0 or self.hidden_dim <= 0:
             raise ValueError("input_dim and hidden_dim must be positive")
+        if (
+            self.input_dim > MAX_DIMENSION
+            or self.hidden_dim > MAX_DIMENSION
+        ):
+            raise ValueError(
+                f"input_dim and hidden_dim must be <= {MAX_DIMENSION}"
+            )
         if len(self.hidden_weights) != self.hidden_dim:
             raise ValueError("hidden_weights has the wrong number of rows")
         if any(len(row) != self.input_dim for row in self.hidden_weights):
             raise ValueError("hidden_weights has the wrong row width")
         if len(self.hidden_bias) != self.hidden_dim:
             raise ValueError("hidden_bias has the wrong length")
+        if len(self.hidden2_weights) != self.hidden_dim:
+            raise ValueError(
+                "hidden2_weights has the wrong number of rows"
+            )
+        if any(
+            len(row) != self.hidden_dim for row in self.hidden2_weights
+        ):
+            raise ValueError("hidden2_weights has the wrong row width")
+        if len(self.hidden2_bias) != self.hidden_dim:
+            raise ValueError("hidden2_bias has the wrong length")
         if len(self.output_weights) != self.hidden_dim:
             raise ValueError("output_weights has the wrong length")
         if any(
@@ -444,26 +475,88 @@ class ValueNetwork:
             for row in self.hidden_weights
             for weight in row
         ) or any(
+            not math.isfinite(weight)
+            for row in self.hidden2_weights
+            for weight in row
+        ) or any(
             not math.isfinite(value)
             for value in (
                 *self.hidden_bias,
+                *self.hidden2_bias,
                 *self.output_weights,
                 self.output_bias,
             )
         ):
             raise ValueError("model weights must be finite")
 
-    def _forward(self, features: Sequence[float]) -> tuple[list[float], float]:
-        hidden = [
+    def _pack_inference(self) -> _PackedWeights:
+        """Build an immutable packed tuple view for fast leaf inference."""
+        layer1 = tuple(
+            (tuple(row), bias)
+            for row, bias in zip(
+                self.hidden_weights, self.hidden_bias, strict=True
+            )
+        )
+        layer2 = tuple(
+            (tuple(row), bias, out_w)
+            for row, bias, out_w in zip(
+                self.hidden2_weights,
+                self.hidden2_bias,
+                self.output_weights,
+                strict=True,
+            )
+        )
+        return layer1, layer2, self.output_bias
+
+    def _predict_packed(
+        self,
+        features: tuple[float, ...],
+        packed: _PackedWeights,
+    ) -> float:
+        layer1, layer2, output_bias = packed
+        tanh = math.tanh
+        sumprod = math.sumprod
+        hidden1 = [
+            tanh(bias + sumprod(row, features))
+            for row, bias in layer1
+        ]
+        logit = output_bias
+        for row, bias, out_w in layer2:
+            logit += out_w * tanh(bias + sumprod(row, hidden1))
+        if logit >= 0.0:
+            return 1.0 / (1.0 + math.exp(-logit))
+        exp = math.exp(logit)
+        return exp / (1.0 + exp)
+
+    def forward_layers(
+        self, features: Sequence[float]
+    ) -> tuple[list[float], list[float], float]:
+        """Return both hidden layers and the output logit."""
+        hidden1 = [
             math.tanh(bias + math.sumprod(row, features))
             for row, bias in zip(
                 self.hidden_weights, self.hidden_bias, strict=True
             )
         ]
+        hidden2 = [
+            math.tanh(bias + math.sumprod(row, hidden1))
+            for row, bias in zip(
+                self.hidden2_weights, self.hidden2_bias, strict=True
+            )
+        ]
         logit = self.output_bias + math.sumprod(
-            self.output_weights, hidden
+            self.output_weights, hidden2
         )
-        return hidden, logit
+        return hidden1, hidden2, logit
+
+    def forward(
+        self, features: Sequence[float]
+    ) -> tuple[list[float], float]:
+        """Return the final hidden activations and output logit."""
+        _, hidden2, logit = self.forward_layers(features)
+        return hidden2, logit
+
+    _forward = forward
 
     def predict(self, features: Sequence[float]) -> float:
         """Return the estimated probability that the side to move wins.
@@ -476,24 +569,32 @@ class ValueNetwork:
             raise ValueError(
                 f"expected {self.input_dim} features, got {len(features)}"
             )
-        _, logit = self._forward(features)
-        return _sigmoid(logit)
+        _, _, logit = self.forward_layers(features)
+        return sigmoid(logit)
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-serialisable copy of the network weights."""
         return {
-            "version": 1,
+            "version": MODEL_VERSION,
             "input_dim": self.input_dim,
             "hidden_dim": self.hidden_dim,
             "hidden_weights": [row[:] for row in self.hidden_weights],
             "hidden_bias": list(self.hidden_bias),
+            "hidden2_weights": [
+                row[:] for row in self.hidden2_weights
+            ],
+            "hidden2_bias": list(self.hidden2_bias),
             "output_weights": list(self.output_weights),
             "output_bias": self.output_bias,
         }
 
     @classmethod
-    def from_dict(cls, data: object) -> ValueNetwork:
+    def from_dict(
+        cls, data: object
+    ) -> ValueNetwork | OneLayerValueNetwork:
         """Build a network from the dictionary produced by :meth:`to_dict`.
+
+        Version-2 dictionaries are dispatched to :class:`OneLayerValueNetwork`.
 
         Raises:
             ValueError: If required fields are missing or malformed.
@@ -504,7 +605,11 @@ class ValueNetwork:
             version = _as_int(data["version"], "version")
         except KeyError as exc:
             raise ValueError("missing model field: version") from exc
-        if version != 1:
+        if version == ONE_LAYER_MODEL_VERSION:
+            if cls is not ValueNetwork:
+                raise ValueError("unsupported model version")
+            return OneLayerValueNetwork.from_dict(data)
+        if version != MODEL_VERSION:
             raise ValueError("unsupported model version")
         try:
             model = cls(
@@ -514,6 +619,12 @@ class ValueNetwork:
                     data["hidden_weights"], "hidden_weights"
                 ),
                 hidden_bias=_as_vector(data["hidden_bias"], "hidden_bias"),
+                hidden2_weights=_as_matrix(
+                    data["hidden2_weights"], "hidden2_weights"
+                ),
+                hidden2_bias=_as_vector(
+                    data["hidden2_bias"], "hidden2_bias"
+                ),
                 output_weights=_as_vector(
                     data["output_weights"], "output_weights"
                 ),
@@ -552,8 +663,12 @@ class ValueNetwork:
                 temp_path.unlink(missing_ok=True)
 
     @classmethod
-    def load(cls, path: str | Path) -> ValueNetwork:
+    def load(
+        cls, path: str | Path
+    ) -> ValueNetwork | OneLayerValueNetwork:
         """Load a network previously written by :meth:`save`.
+
+        Version-2 and version-3 files are both accepted.
 
         Raises:
             ValueError: If the JSON is malformed or the feature width does
@@ -572,12 +687,317 @@ class ValueNetwork:
         return model
 
 
-def _model_value(model: ValueNetwork, us: int, them: int, ep: int) -> float:
+@dataclass
+class OneLayerValueNetwork:
+    """A one-hidden-layer MLP predicting side-to-move win probability."""
+
+    input_dim: int
+    hidden_dim: int
+    hidden_weights: list[list[float]]
+    hidden_bias: list[float]
+    output_weights: list[float]
+    output_bias: float
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        input_dim: int = FEATURE_DIM,
+        hidden_dim: int = DEFAULT_HIDDEN_DIM,
+        seed: int | None = None,
+    ) -> OneLayerValueNetwork:
+        """Create a randomly initialised one-hidden-layer network."""
+        input_dim = _as_int(input_dim, "input_dim")
+        hidden_dim = _as_int(hidden_dim, "hidden_dim")
+        if input_dim <= 0 or hidden_dim <= 0:
+            raise ValueError("input_dim and hidden_dim must be positive")
+        if input_dim > MAX_DIMENSION or hidden_dim > MAX_DIMENSION:
+            raise ValueError(
+                f"input_dim and hidden_dim must be <= {MAX_DIMENSION}"
+            )
+        rng = random.Random(seed)
+        hidden_limit = math.sqrt(6.0 / (input_dim + hidden_dim))
+        output_limit = math.sqrt(6.0 / (hidden_dim + 1))
+        return cls(
+            input_dim=input_dim,
+            hidden_dim=hidden_dim,
+            hidden_weights=[
+                [
+                    rng.uniform(-hidden_limit, hidden_limit)
+                    for _ in range(input_dim)
+                ]
+                for _ in range(hidden_dim)
+            ],
+            hidden_bias=[0.0] * hidden_dim,
+            output_weights=[
+                rng.uniform(-output_limit, output_limit)
+                for _ in range(hidden_dim)
+            ],
+            output_bias=0.0,
+        )
+
+    def _validate(self) -> None:
+        if self.input_dim <= 0 or self.hidden_dim <= 0:
+            raise ValueError("input_dim and hidden_dim must be positive")
+        if (
+            self.input_dim > MAX_DIMENSION
+            or self.hidden_dim > MAX_DIMENSION
+        ):
+            raise ValueError(
+                f"input_dim and hidden_dim must be <= {MAX_DIMENSION}"
+            )
+        if len(self.hidden_weights) != self.hidden_dim:
+            raise ValueError("hidden_weights has the wrong number of rows")
+        if any(len(row) != self.input_dim for row in self.hidden_weights):
+            raise ValueError("hidden_weights has the wrong row width")
+        if len(self.hidden_bias) != self.hidden_dim:
+            raise ValueError("hidden_bias has the wrong length")
+        if len(self.output_weights) != self.hidden_dim:
+            raise ValueError("output_weights has the wrong length")
+        if any(
+            not math.isfinite(weight)
+            for row in self.hidden_weights
+            for weight in row
+        ) or any(
+            not math.isfinite(value)
+            for value in (
+                *self.hidden_bias,
+                *self.output_weights,
+                self.output_bias,
+            )
+        ):
+            raise ValueError("model weights must be finite")
+
+    def _pack_inference(
+        self,
+    ) -> tuple[tuple[tuple[tuple[float, ...], float, float], ...], float]:
+        """Build an immutable packed tuple view for fast leaf inference."""
+        layer1 = tuple(
+            (tuple(row), bias, out_w)
+            for row, bias, out_w in zip(
+                self.hidden_weights,
+                self.hidden_bias,
+                self.output_weights,
+                strict=True,
+            )
+        )
+        return layer1, self.output_bias
+
+    def _predict_packed(
+        self,
+        features: tuple[float, ...],
+        packed: tuple[
+            tuple[tuple[tuple[float, ...], float, float], ...], float
+        ],
+    ) -> float:
+        layer1, output_bias = packed
+        tanh = math.tanh
+        sumprod = math.sumprod
+        logit = output_bias
+        for row, bias, out_w in layer1:
+            logit += out_w * tanh(bias + sumprod(row, features))
+        if logit >= 0.0:
+            return 1.0 / (1.0 + math.exp(-logit))
+        exp_val = math.exp(logit)
+        return exp_val / (1.0 + exp_val)
+
+    def forward(
+        self, features: Sequence[float]
+    ) -> tuple[list[float], float]:
+        """Return hidden activations and the output logit."""
+        hidden = [
+            math.tanh(bias + math.sumprod(row, features))
+            for row, bias in zip(
+                self.hidden_weights, self.hidden_bias, strict=True
+            )
+        ]
+        logit = self.output_bias + math.sumprod(self.output_weights, hidden)
+        return hidden, logit
+
+    _forward = forward
+
+    def predict(self, features: Sequence[float]) -> float:
+        """Return the estimated probability that the side to move wins."""
+        if len(features) != self.input_dim:
+            raise ValueError(
+                f"expected {self.input_dim} features, got {len(features)}"
+            )
+        _, logit = self.forward(features)
+        return sigmoid(logit)
+
+    def to_dict(self) -> dict[str, object]:
+        """Return a JSON-serialisable copy of the network weights."""
+        return {
+            "version": ONE_LAYER_MODEL_VERSION,
+            "layers": 1,
+            "input_dim": self.input_dim,
+            "hidden_dim": self.hidden_dim,
+            "hidden_weights": [row[:] for row in self.hidden_weights],
+            "hidden_bias": list(self.hidden_bias),
+            "output_weights": list(self.output_weights),
+            "output_bias": self.output_bias,
+        }
+
+    @classmethod
+    def from_dict(cls, data: object) -> OneLayerValueNetwork:
+        """Build a one-layer network from the dictionary produced by :meth:`to_dict`.
+
+        Raises:
+            ValueError: If required fields are missing or malformed.
+        """
+        if not isinstance(data, dict):
+            raise ValueError("model data must contain a JSON object")
+        try:
+            version = _as_int(data["version"], "version")
+        except KeyError as exc:
+            raise ValueError("missing model field: version") from exc
+        if version != ONE_LAYER_MODEL_VERSION:
+            raise ValueError("unsupported model version")
+        layers = data.get("layers", 1)
+        if (
+            isinstance(layers, bool)
+            or not isinstance(layers, int)
+            or layers != 1
+        ):
+            raise ValueError("unsupported model version")
+        try:
+            model = cls(
+                input_dim=_as_int(data["input_dim"], "input_dim"),
+                hidden_dim=_as_int(data["hidden_dim"], "hidden_dim"),
+                hidden_weights=_as_matrix(
+                    data["hidden_weights"], "hidden_weights"
+                ),
+                hidden_bias=_as_vector(data["hidden_bias"], "hidden_bias"),
+                output_weights=_as_vector(
+                    data["output_weights"], "output_weights"
+                ),
+                output_bias=_as_float(data["output_bias"], "output_bias"),
+            )
+        except KeyError as exc:
+            raise ValueError(f"missing model field: {exc.args[0]}") from exc
+        model._validate()
+        return model
+
+    def save(self, path: str | Path) -> None:
+        """Write the network weights to ``path`` as compact JSON."""
+        self._validate()
+        target = Path(path)
+        payload = json.dumps(self.to_dict(), separators=(",", ":"))
+        temp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                "w",
+                encoding="utf-8",
+                dir=target.parent,
+                prefix=f".{target.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as handle:
+                temp_path = Path(handle.name)
+                handle.write(payload)
+            os.replace(temp_path, target)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+
+    @classmethod
+    def load(cls, path: str | Path) -> OneLayerValueNetwork:
+        """Load a one-layer network previously written by :meth:`save`."""
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("model file must contain a JSON object")
+        model = cls.from_dict(data)
+        if model.input_dim != FEATURE_DIM:
+            raise ValueError(
+                f"model expects {model.input_dim} features, "
+                f"expected {FEATURE_DIM}"
+            )
+        return model
+
+
+Model = ValueNetwork | OneLayerValueNetwork
+
+
+def _model_value(
+    model: Model,
+    us: int,
+    them: int,
+    ep: int,
+) -> float:
     return model.predict(position_features(us, them, ep))
 
 
+_DEFAULT_MODEL_PREDICT = ValueNetwork.predict
+_DEFAULT_MODEL_FORWARD = ValueNetwork.forward
+_DEFAULT_MODEL_FORWARD_LAYERS = ValueNetwork.forward_layers
+_DEFAULT_MODEL_PREDICT_PACKED = ValueNetwork._predict_packed
+_DEFAULT_MODEL_PACK_INFERENCE = ValueNetwork._pack_inference
+_DEFAULT_ONE_LAYER_PREDICT = OneLayerValueNetwork.predict
+_DEFAULT_ONE_LAYER_FORWARD = OneLayerValueNetwork.forward
+_DEFAULT_ONE_LAYER_PREDICT_PACKED = OneLayerValueNetwork._predict_packed
+_DEFAULT_ONE_LAYER_PACK_INFERENCE = OneLayerValueNetwork._pack_inference
+_DEFAULT_MODEL_VALUE = _model_value
+
+
+def packed_inference_ok(
+    model: Model,
+) -> bool:
+    """Return whether packed inference respects all model seams."""
+    if type(model) is ValueNetwork:
+        if (
+            ValueNetwork.predict is not _DEFAULT_MODEL_PREDICT
+            or ValueNetwork.forward is not _DEFAULT_MODEL_FORWARD
+            or ValueNetwork.forward_layers
+            is not _DEFAULT_MODEL_FORWARD_LAYERS
+            or ValueNetwork._predict_packed
+            is not _DEFAULT_MODEL_PREDICT_PACKED
+            or ValueNetwork._pack_inference
+            is not _DEFAULT_MODEL_PACK_INFERENCE
+        ):
+            return False
+        method_names = (
+            "predict",
+            "forward",
+            "forward_layers",
+            "_predict_packed",
+            "_pack_inference",
+        )
+    elif type(model) is OneLayerValueNetwork:
+        if (
+            OneLayerValueNetwork.predict is not _DEFAULT_ONE_LAYER_PREDICT
+            or OneLayerValueNetwork.forward
+            is not _DEFAULT_ONE_LAYER_FORWARD
+            or OneLayerValueNetwork._predict_packed
+            is not _DEFAULT_ONE_LAYER_PREDICT_PACKED
+            or OneLayerValueNetwork._pack_inference
+            is not _DEFAULT_ONE_LAYER_PACK_INFERENCE
+        ):
+            return False
+        method_names = (
+            "predict",
+            "forward",
+            "_predict_packed",
+            "_pack_inference",
+        )
+    else:
+        return False
+    if any(name in getattr(model, "__dict__", {}) for name in method_names):
+        return False
+    if _model_value is not _DEFAULT_MODEL_VALUE:
+        return False
+    if sigmoid is not _DEFAULT_SIGMOID:
+        return False
+    if evaluate_position is not _DEFAULT_EVALUATE_POSITION:
+        return False
+    return True
+
+
+_predict_packed_ok = packed_inference_ok
+model_value = _model_value
+
+
 def evaluate_position(
-    model: ValueNetwork, us: int, them: int, ep: int
+    model: Model, us: int, them: int, ep: int
 ) -> float:
     """Return the estimated win probability in ``[0, 1]`` for the side to move.
 
@@ -591,8 +1011,11 @@ def evaluate_position(
     return _model_value(model, us, them, ep)
 
 
+_DEFAULT_EVALUATE_POSITION = evaluate_position
+
+
 def _score_legal_move(
-    model: ValueNetwork,
+    model: Model,
     us: int,
     them: int,
     ep: int,
@@ -607,11 +1030,11 @@ def _score_legal_move(
     score = _discounted_value(_model_value(model, *child), discount)
     # Keep non-terminal scores strictly below 1.0 so a saturated model
     # cannot tie with an immediate win.
-    return min(score, math.nextafter(1.0, 0.0))
+    return min(score, _NEXTAFTER_1)
 
 
 def score_move(
-    model: ValueNetwork,
+    model: Model,
     us: int,
     them: int,
     ep: int,
@@ -628,7 +1051,7 @@ def score_move(
 
 
 def score_moves(
-    model: ValueNetwork, us: int, them: int, ep: int
+    model: Model, us: int, them: int, ep: int
 ) -> list[tuple[pr.Move, float]]:
     """Score every legal move by its one-ply estimated win probability."""
     moves = pr.generate_moves(us, them, ep)
@@ -647,15 +1070,15 @@ def _validate_search_depth(search_depth: object) -> None:
         raise ValueError("search_depth must be a positive integer")
 
 
-def _validate_td_lambda(value: object) -> None:
+def _validate_epsilon(value: object) -> None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError("td_lambda must be a number between 0 and 1")
+        raise ValueError("epsilon must be a number between 0 and 1")
     try:
         valid = math.isfinite(value) and 0.0 <= value <= 1.0
     except OverflowError:
         valid = False
     if not valid:
-        raise ValueError("td_lambda must be between 0 and 1")
+        raise ValueError("epsilon must be between 0 and 1")
 
 
 def _validate_win_delay_penalty(value: object) -> None:
@@ -671,6 +1094,25 @@ def _validate_win_delay_penalty(value: object) -> None:
         raise ValueError("win_delay_penalty must be in [0, 1)")
 
 
+def _validate_time_limit(value: object) -> None:
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("time_limit must be a positive number or None")
+    try:
+        valid = math.isfinite(value) and value > 0.0
+    except OverflowError:
+        valid = False
+    if not valid:
+        raise ValueError("time_limit must be a positive number or None")
+
+
+validate_search_depth = _validate_search_depth
+validate_epsilon = _validate_epsilon
+validate_win_delay_penalty = _validate_win_delay_penalty
+validate_time_limit = _validate_time_limit
+
+
 def _discounted_value(opponent_value: float, discount: float) -> float:
     """Map opponent value to mover value with a per-ply win-delay discount."""
     if discount == 1.0:
@@ -682,51 +1124,70 @@ def _child_window(
     alpha: float, beta: float, discount: float
 ) -> tuple[float, float]:
     if discount == 1.0:
-        return 1.0 - beta, 1.0 - alpha
-    pivot = 0.5 * (1.0 + discount)
-    low = (pivot - beta) / discount
-    high = (pivot - alpha) / discount
-    low = min(max(low, 0.0), 1.0)
-    high = min(max(high, low), 1.0)
+        low = 1.0 - beta
+        high = 1.0 - alpha
+    else:
+        pivot = 0.5 * (1.0 + discount)
+        low = (pivot - beta) / discount
+        high = (pivot - alpha) / discount
+    if low < 0.0:
+        low = 0.0
+    elif low > 1.0:
+        low = 1.0
+    if high < low:
+        high = low
+    elif high > 1.0:
+        high = 1.0
     return low, high
 
 
-def _ordered_moves(moves: Sequence[pr.Move]) -> list[pr.Move]:
-    """Order moves for alpha-beta pruning.
-
-    Promotions come first, then captures, then the most advanced quiet
-    pushes.  Better ordering sharply reduces the number of leaf evaluations.
-    """
-
-    def priority(move: pr.Move) -> tuple[int, int, int]:
-        return (
-            1 if move[1] & pr.RANK_8 else 0,
-            1 if move[2] & (pr.CAPTURE | pr.EN_PASSANT) else 0,
-            move[1].bit_length(),
-        )
-
-    return sorted(moves, key=priority, reverse=True)
-
-
-def _canonical_ep(us: int, them: int, ep: int) -> int:
-    """Clear an en passant square nobody can legally capture on."""
-    if not ep:
-        return 0
-    sources = ((ep & pr.NOT_FILE_H) >> 7) | ((ep & pr.NOT_FILE_A) >> 9)
-    return ep if (sources & us) else 0
+def _move_value_from_opponent(
+    opponent: float,
+    c_us: int,
+    c_them: int,
+    c_ep: int,
+    discount: float,
+) -> float:
+    if opponent == 0.0 and not pr.has_legal_move(c_us, c_them, c_ep):
+        return 1.0
+    if discount == 1.0:
+        return 1.0 - opponent
+    return 0.5 * (1.0 - discount) + discount * (1.0 - opponent)
 
 
 def _gen_ordered(us: int, them: int, ep: int) -> list[pr.Move]:
-    """Generate legal moves directly in alpha-beta search order."""
+    """Generate legal moves in alpha-beta search order.
+
+    Order is rank-7 captures, quiet promotion pushes, other captures, en
+    passant, quiet pushes from the highest rank down, then double pushes.
+    This avoids sorting tuples in the hottest search path.
+    """
     empty = pr.FULL ^ (us | them)
     moves: list[pr.Move] = []
     append = moves.append
-    targets = ((us & pr.NOT_FILE_A) << 7) & them
+    rank7 = us & pr.RANK_7
+    targets = ((rank7 & pr.NOT_FILE_A) << 7) & them
     while targets:
         to = targets & -targets
         targets ^= to
         append((to >> 7, to, pr.CAPTURE))
-    targets = ((us & pr.NOT_FILE_H) << 9) & them
+    targets = ((rank7 & pr.NOT_FILE_H) << 9) & them
+    while targets:
+        to = targets & -targets
+        targets ^= to
+        append((to >> 9, to, pr.CAPTURE))
+    quiet_promos = (rank7 << 8) & empty
+    while quiet_promos:
+        to = 1 << (quiet_promos.bit_length() - 1)
+        quiet_promos ^= to
+        append((to >> 8, to, pr.QUIET))
+    rest = us & ~pr.RANK_7
+    targets = ((rest & pr.NOT_FILE_A) << 7) & them
+    while targets:
+        to = targets & -targets
+        targets ^= to
+        append((to >> 7, to, pr.CAPTURE))
+    targets = ((rest & pr.NOT_FILE_H) << 9) & them
     while targets:
         to = targets & -targets
         targets ^= to
@@ -738,7 +1199,7 @@ def _gen_ordered(us: int, them: int, ep: int) -> list[pr.Move]:
         sources = (ep & pr.NOT_FILE_A) >> 9
         if sources & us:
             append((sources & -sources, ep, pr.EN_PASSANT))
-    quiet = (us << 8) & empty
+    quiet = (rest << 8) & empty
     while quiet:
         to = 1 << (quiet.bit_length() - 1)
         quiet ^= to
@@ -753,10 +1214,499 @@ def _gen_ordered(us: int, them: int, ep: int) -> list[pr.Move]:
 
 
 _TT_EXACT, _TT_LOWER, _TT_UPPER = 0, 1, 2
+_TT_MAX_ENTRIES = 250_000
+EXACT_ENDGAME_MAX_PAWNS = 4
+_PackedWeights = tuple[
+    tuple[tuple[tuple[float, ...], float], ...],
+    tuple[tuple[tuple[float, ...], float, float], ...],
+    float,
+] | tuple[
+    tuple[tuple[tuple[float, ...], float, float], ...],
+    float,
+]
+_TTKey = tuple[int, int, int, int, float, bool]
+_TTEntry = tuple[int, float, pr.Move | None]
+_TTTable = dict[_TTKey, _TTEntry]
+_TTHints = dict[tuple[int, int, int], pr.Move]
+_LeafMemo = dict[tuple[int, int, int], float]
+
+
+class _SearchAborted(Exception):
+    """Raised inside search when a deadline or cancellation fires."""
+
+
+class _SearchControl:
+    """Per-search deadline and cancellation checks shared by recursion."""
+
+    __slots__ = ("deadline", "stop_event", "_ticks", "_next_check")
+
+    def __init__(
+        self,
+        *,
+        deadline: float | None = None,
+        stop_event: threading.Event | None = None,
+    ) -> None:
+        self.deadline = deadline
+        self.stop_event = stop_event
+        self._ticks = 0
+        self._next_check = 1
+
+    def check(self) -> None:
+        if (
+            self.stop_event is not None
+            and self.stop_event.is_set()
+        ):
+            raise _SearchAborted
+        if (
+            self.deadline is not None
+            and time.monotonic() >= self.deadline
+        ):
+            raise _SearchAborted
+
+    def tick(self) -> None:
+        self._ticks += 1
+        if self._ticks < self._next_check:
+            return
+        self._next_check += 64
+        self.check()
+
+
+def _trim_mapping(table: dict) -> None:
+    """Evict the oldest quarter of a bounded mapping."""
+    drop = max(1, _TT_MAX_ENTRIES // 4)
+    for key in list(islice(table, drop)):
+        del table[key]
+
+
+def _tt_store(tt: _TTTable, key: _TTKey, entry: _TTEntry) -> None:
+    """Insert ``entry`` into ``tt``, evicting oldest entries at the cap."""
+    if len(tt) >= _TT_MAX_ENTRIES and key not in tt:
+        _trim_mapping(tt)
+    tt[key] = entry
+
+
+def _memo_store(
+    memo: _LeafMemo, key: tuple[int, int, int], value: float
+) -> None:
+    """Insert ``value`` into the leaf memo, bounding its size."""
+    if len(memo) >= _TT_MAX_ENTRIES and key not in memo:
+        _trim_mapping(memo)
+    memo[key] = value
+
+
+def _exact_endgame_plies(
+    us: int,
+    them: int,
+    ep: int,
+    memo: dict[tuple[int, int, int], int],
+    *,
+    control: _SearchControl | None = None,
+) -> int:
+    """Return signed exact distance to win/loss in plies for small endgames.
+
+    Positive ``+k`` means the side to move forces a win in ``k`` plies;
+    negative ``-k`` means forced loss in ``k`` plies.  Pawn Race is a finite
+    acyclic DAG with no draws, so memoised search always terminates.
+    """
+    if control is not None:
+        control.tick()
+    if us == 0:
+        return -1
+    ep = _canonical_ep(us, them, ep)
+    if them == 0:
+        return 1 if pr.has_legal_move(us, them, ep) else -1
+    if _has_immediate_win(us, them):
+        return 1
+    key = (us, them, ep)
+    cached = memo.get(key)
+    if cached is not None:
+        return cached
+    moves = _gen_ordered(us, them, ep)
+    if not moves:
+        memo[key] = -1
+        return -1
+    best_win = 0
+    slowest_loss = 0
+    flip = pr.flip
+    capture_flag = pr.CAPTURE
+    ep_flag = pr.EN_PASSANT
+    double_flag = pr.DOUBLE
+    for from_bit, to_bit, flags in moves:
+        new_us = (us ^ from_bit) | to_bit
+        if flags & capture_flag:
+            new_them = them ^ to_bit
+        elif flags & ep_flag:
+            new_them = them ^ (to_bit >> 8)
+        else:
+            new_them = them
+        c_us = flip(new_them)
+        c_them = flip(new_us)
+        c_ep = (to_bit << 16) if (flags & double_flag) else 0
+        if not pr.has_legal_move(c_us, c_them, c_ep):
+            memo[key] = 1
+            return 1
+        child_res = _exact_endgame_plies(
+            c_us, c_them, c_ep, memo, control=control
+        )
+        if child_res < 0:
+            win_plies = -child_res + 1
+            if best_win == 0 or win_plies < best_win:
+                best_win = win_plies
+        else:
+            loss_plies = child_res + 1
+            if loss_plies > slowest_loss:
+                slowest_loss = loss_plies
+    result = best_win if best_win else -slowest_loss
+    memo[key] = result
+    return result
+
+
+def _choose_exact_endgame_move(
+    us: int,
+    them: int,
+    ep: int,
+    moves: Sequence[pr.Move],
+    *,
+    rng: random.Random | None,
+    control: _SearchControl | None = None,
+) -> pr.Move:
+    memo: dict[tuple[int, int, int], int] = {}
+    best_key: tuple[int, int] | None = None
+    best_moves: list[pr.Move] = []
+    for move in moves:
+        if control is not None:
+            control.check()
+        if move[1] & pr.RANK_8:
+            score_key = (1, -1)
+        else:
+            child = pr.make_child(us, them, ep, move)
+            if not pr.has_legal_move(*child):
+                score_key = (1, -1)
+            else:
+                child_res = _exact_endgame_plies(
+                    *child, memo, control=control
+                )
+                if child_res < 0:
+                    # Prefer fastest forced win: (-win_plies) larger is faster.
+                    score_key = (1, child_res - 1)
+                else:
+                    # Prefer slowest forced loss: (loss_plies) larger is slower.
+                    score_key = (0, child_res + 1)
+        if best_key is None or score_key > best_key:
+            best_key = score_key
+            best_moves = [move]
+        elif score_key == best_key:
+            best_moves.append(move)
+    if rng is None:
+        return best_moves[0]
+    return rng.choice(best_moves)
+
+
+def _build_intercept_cones() -> tuple[int, ...]:
+    """Build conservative capture-cone masks for unstoppable-passer proofs.
+
+    Entry ``sq`` holds every square from which an enemy pawn moving toward
+    rank 1 could ever reach the same or adjacent file strictly ahead of ``sq``
+    (even with unlimited diagonal capture bridges).
+    """
+    cones: list[int] = []
+    for sq in range(64):
+        file_idx, rank_idx = sq & 7, sq >> 3
+        mask = 0
+        for esq in range(64):
+            ef, er = esq & 7, esq >> 3
+            need_er = rank_idx + 1 + max(0, abs(ef - file_idx) - 1)
+            if er >= need_er:
+                mask |= 1 << esq
+        cones.append(mask)
+    return tuple(cones)
+
+
+_OWN_INTERCEPT_CONE = _build_intercept_cones()
+OWN_INTERCEPT_CONE = _OWN_INTERCEPT_CONE
+
+
+def _unstoppable_win_plies(us: int, them: int) -> int:
+    """Return a sound upper bound on plies to win via an unstoppable passer.
+
+    Returns ``0`` when no pawn of ``us`` is provably unstoppable or when an
+    enemy pawn's geometric minimum distance could beat it.  Because the
+    unstoppable pawn itself can always advance, stalemate cannot prevent the
+    win.
+    """
+    occupied = us | them
+    above = _ABOVE_SAME_FILE_T
+    cones = _OWN_INTERCEPT_CONE
+    own_best = 99
+    bits = us
+    while bits:
+        bit = bits & -bits
+        bits ^= bit
+        sq = bit.bit_length() - 1
+        if not (occupied & above[sq]) and not (them & cones[sq]):
+            rank = sq >> 3
+            dist = 7 - rank - (1 if rank == 1 else 0)
+            if dist < own_best:
+                own_best = dist
+    if own_best == 99:
+        return 0
+    opp_lb = 99
+    bits = them
+    while bits:
+        bit = bits & -bits
+        bits ^= bit
+        sq = bit.bit_length() - 1
+        rank = sq >> 3
+        dist = rank - (1 if rank == 6 else 0)
+        if dist < opp_lb:
+            opp_lb = dist
+    if own_best <= opp_lb:
+        return 2 * own_best - 1
+    return 0
+
+
+def _build_canonical_gap_pairs() -> tuple[tuple[str, str], ...]:
+    pairs: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    files = pr.FILES
+    for wi, wg in enumerate(files):
+        for bi, bg in enumerate(files):
+            key = min((wg, bg), (files[7 - wi], files[7 - bi]))
+            if key not in seen:
+                seen.add(key)
+                pairs.append(key)
+    return tuple(pairs)
+
+
+_CANONICAL_GAP_PAIRS = _build_canonical_gap_pairs()
+CANONICAL_GAP_PAIRS = _CANONICAL_GAP_PAIRS
+
+
+def _has_immediate_win(us: int, them: int) -> bool:
+    """Return True if ``us`` can promote legally in one ply."""
+    rank7 = us & pr.RANK_7
+    if not rank7:
+        return False
+    occupied = us | them
+    if ((rank7 << 8) & ~occupied) & pr.RANK_8:
+        return True
+    return bool(
+        (((rank7 & pr.NOT_FILE_A) << 7) & them)
+        or (((rank7 & pr.NOT_FILE_H) << 9) & them)
+    )
+
+
+def _search_core(
+    model: Model,
+    packed: _PackedWeights | None,
+    us: int,
+    them: int,
+    ep: int,
+    depth: int,
+    alpha: float,
+    beta: float,
+    memo: dict[tuple[int, int, int], float] | None,
+    discount: float,
+    tt: _TTTable | None,
+    pvs: bool,
+    hints: _TTHints | None,
+    *,
+    use_unstoppable: bool = False,
+    control: _SearchControl | None = None,
+) -> float:
+    if control is not None:
+        control.tick()
+    if us == 0:
+        return 0.0
+    ep = _canonical_ep(us, them, ep)
+    if them == 0 and not pr.has_legal_move(us, them, ep):
+        return 0.0
+    if beta <= 0.0:
+        return 0.0
+    if alpha >= 1.0:
+        return 1.0
+    state_key = (us, them, ep)
+    tt_key = (us, them, ep, depth, discount, use_unstoppable)
+    alpha_orig = alpha
+    beta_orig = beta
+    storable = 0.0 <= alpha_orig < beta_orig <= 1.0
+    tt_move: pr.Move | None = None
+    old_entry = tt.get(tt_key) if tt is not None else None
+    if old_entry is not None:
+        flag, cached, old_move = old_entry
+        if old_move is not None:
+            tt_move = old_move
+        if flag == _TT_EXACT:
+            return cached
+        if flag == _TT_LOWER:
+            if cached >= beta:
+                return cached
+            if cached > alpha:
+                alpha = cached
+        else:
+            if cached <= alpha:
+                return cached
+            if cached < beta:
+                beta = cached
+    if tt_move is None and hints is not None:
+        tt_move = hints.get(state_key)
+    if them == 0 or _has_immediate_win(us, them):
+        if tt is not None and storable:
+            if old_entry is None or old_entry[0] != _TT_EXACT:
+                _tt_store(tt, tt_key, (_TT_EXACT, 1.0, None))
+        return 1.0
+    proven_lb = 0.0
+    if use_unstoppable:
+        win_plies = _unstoppable_win_plies(us, them)
+        if win_plies:
+            if discount == 1.0:
+                proven_value = _NEXTAFTER_1
+                if tt is not None and storable:
+                    if old_entry is None or old_entry[0] != _TT_EXACT:
+                        _tt_store(
+                            tt, tt_key, (_TT_EXACT, proven_value, None)
+                        )
+                return proven_value
+            exponent = win_plies - 1 if win_plies > 1 else 0
+            proven_lb = 0.5 * (1.0 + discount**exponent)
+            if proven_lb >= beta:
+                return proven_lb
+            if proven_lb > alpha:
+                alpha = proven_lb
+    if depth <= 0:
+        if memo is not None:
+            cached_leaf = memo.get(state_key)
+            if cached_leaf is not None:
+                if proven_lb > cached_leaf:
+                    return proven_lb
+                return cached_leaf
+        if not pr.has_legal_move(us, them, ep):
+            return 0.0
+        if packed is None:
+            raw_value = _model_value(model, us, them, ep)
+        else:
+            raw_value = model._predict_packed(
+                position_features(us, them, ep), packed
+            )
+        raw_value = min(max(raw_value, 1e-12), _NEXTAFTER_1)
+        if memo is not None:
+            _memo_store(memo, state_key, raw_value)
+        if proven_lb > raw_value:
+            return proven_lb
+        if tt is not None and storable:
+            if old_entry is None or old_entry[0] != _TT_EXACT:
+                _tt_store(tt, tt_key, (_TT_EXACT, raw_value, None))
+        return raw_value
+    moves = _gen_ordered(us, them, ep)
+    if not moves:
+        if tt is not None and storable:
+            if old_entry is None or old_entry[0] != _TT_EXACT:
+                _tt_store(tt, tt_key, (_TT_EXACT, 0.0, None))
+        return 0.0
+    if tt_move is not None:
+        for index, cand in enumerate(moves):
+            if cand == tt_move:
+                if index:
+                    moves[0], moves[index] = moves[index], moves[0]
+                break
+    best = 0.0
+    best_move = moves[0]
+    first = True
+    flip = pr.flip
+    capture_flag = pr.CAPTURE
+    ep_flag = pr.EN_PASSANT
+    double_flag = pr.DOUBLE
+    next_depth = depth - 1
+
+    for move in moves:
+        from_bit, to_bit, flags = move
+        new_us = (us ^ from_bit) | to_bit
+        if flags & capture_flag:
+            new_them = them ^ to_bit
+        elif flags & ep_flag:
+            new_them = them ^ (to_bit >> 8)
+        else:
+            new_them = them
+        c_us = flip(new_them)
+        c_them = flip(new_us)
+        # Double pushes always land on rank 4 (bits 24..31); flipping rank 3
+        # to rank 6 is simply shifting the destination left by 16 bits.
+        c_ep = (to_bit << 16) if (flags & double_flag) else 0
+
+        if first or not pvs:
+            low, high = _child_window(alpha, beta, discount)
+            opp = _search_core(
+                model, packed, c_us, c_them, c_ep, next_depth,
+                low, high, memo, discount, tt, pvs, hints,
+                use_unstoppable=use_unstoppable, control=control,
+            )
+            value = _move_value_from_opponent(opp, c_us, c_them, c_ep, discount)
+            first = False
+        else:
+            edge = min(alpha + 1e-12, 1.0)
+            if edge <= alpha:
+                low, high = _child_window(alpha, beta, discount)
+                opp = _search_core(
+                    model, packed, c_us, c_them, c_ep, next_depth,
+                    low, high, memo, discount, tt, pvs, hints,
+                    use_unstoppable=use_unstoppable, control=control,
+                )
+                value = _move_value_from_opponent(
+                    opp, c_us, c_them, c_ep, discount
+                )
+            else:
+                low, high = _child_window(alpha, edge, discount)
+                opp = _search_core(
+                    model, packed, c_us, c_them, c_ep, next_depth,
+                    low, high, memo, discount, tt, pvs, hints,
+                    use_unstoppable=use_unstoppable, control=control,
+                )
+                value = _move_value_from_opponent(
+                    opp, c_us, c_them, c_ep, discount
+                )
+                if alpha < value < beta:
+                    low, high = _child_window(alpha, beta, discount)
+                    opp = _search_core(
+                        model, packed, c_us, c_them, c_ep, next_depth,
+                        low, high, memo, discount, tt, pvs, hints,
+                        use_unstoppable=use_unstoppable, control=control,
+                    )
+                    value = _move_value_from_opponent(
+                        opp, c_us, c_them, c_ep, discount
+                    )
+        if value > best:
+            best = value
+            best_move = move
+        if value > alpha:
+            alpha = value
+        if alpha >= beta or best >= 1.0:
+            break
+    proof_clamped = False
+    if proven_lb > best:
+        best = proven_lb
+        proof_clamped = True
+    if best >= 1.0:
+        flag = _TT_EXACT
+    elif best <= alpha_orig:
+        flag = _TT_UPPER
+    elif best >= beta_orig:
+        flag = _TT_LOWER
+    else:
+        flag = _TT_EXACT
+    if tt is not None and storable and not proof_clamped:
+        if old_entry is None or (
+            old_entry[0] != _TT_EXACT and flag == _TT_EXACT
+        ):
+            _tt_store(tt, tt_key, (flag, best, best_move))
+        if hints is not None:
+            if len(hints) >= _TT_MAX_ENTRIES and state_key not in hints:
+                _trim_mapping(hints)
+            hints[state_key] = best_move
+    return best
 
 
 def _search_value(
-    model: ValueNetwork,
+    model: Model,
     us: int,
     them: int,
     ep: int,
@@ -765,156 +1715,66 @@ def _search_value(
     beta: float,
     memo: dict[tuple[int, int, int], float] | None = None,
     discount: float = 1.0,
-    tt: dict[tuple[int, int, int], tuple[int, int, float, pr.Move | None]]
-    | None = None,
+    tt: _TTTable | None = None,
     pvs: bool = True,
+    hints: _TTHints | None = None,
+    *,
+    use_unstoppable: bool = True,
+    control: _SearchControl | None = None,
 ) -> float:
     """Return the side-to-move win probability via alpha-beta search.
 
-    ``alpha`` and ``beta`` are bounds from the side to move's perspective.
-    The result is exact inside the window and otherwise a fail-soft bound;
-    callers pass the transformed child window.  ``tt`` stores depth, bound
-    flag, value, and best move per canonical state; ``pvs`` enables
-    principal-variation search.
+    ``alpha`` and ``beta`` bound the side-to-move value; the result is exact
+    inside the window and a fail-soft bound otherwise.  ``memo`` caches leaf
+    evaluations, ``discount`` is the per-ply win-delay multiplier, ``tt``
+    stores depth, bound flag, value, and a best-move hint per state (bounds
+    are only reused at the same depth; the move hint is reused at any depth),
+    ``pvs`` enables principal-variation search, and ``use_unstoppable``
+    enables the proven-winner passer floor.
     """
-    if us == 0:
-        return 0.0
-    ep = _canonical_ep(us, them, ep)
-    key = (us, them, ep)
-    tt_move: pr.Move | None = None
-    alpha_orig = alpha
-    if tt is not None:
-        entry = tt.get(key)
-        if entry is not None:
-            entry_depth, flag, cached, tt_move = entry
-            if entry_depth >= depth:
-                if flag == _TT_EXACT:
-                    return cached
-                if flag == _TT_LOWER:
-                    if cached > alpha:
-                        alpha = cached
-                elif cached < beta:
-                    beta = cached
-                if alpha >= beta:
-                    return cached
-    if depth <= 0:
-        if not pr.has_legal_move(us, them, ep):
-            return 0.0
-        if them == 0:
-            return 1.0
-        if memo is not None:
-            cached_leaf = memo.get(key)
-            if cached_leaf is not None:
-                return cached_leaf
-        value = _model_value(model, us, them, ep)
-        value = min(max(value, 1e-12), math.nextafter(1.0, 0.0))
-        if memo is not None:
-            memo[key] = value
-        if tt is not None:
-            tt[key] = (0, _TT_EXACT, value, None)
-        return value
-    if them == 0:
-        return 1.0
-    moves = _gen_ordered(us, them, ep)
-    if not moves:
-        if tt is not None:
-            tt[key] = (depth, _TT_EXACT, 0.0, None)
-        return 0.0
-    if tt_move is not None and tt_move in moves:
-        index = moves.index(tt_move)
-        if index:
-            moves[0], moves[index] = moves[index], moves[0]
-    best = 0.0
-    best_move = moves[0]
-    first = True
-    for move in moves:
-        if move[1] & pr.RANK_8:
-            value = 1.0
-        else:
-            child = pr.make_child(us, them, ep, move)
-            if not pr.has_legal_move(*child):
-                value = 1.0
-            elif first or not pvs:
-                low, high = _child_window(alpha, beta, discount)
-                opponent = _search_value(
-                    model,
-                    *child,
-                    depth - 1,
-                    low,
-                    high,
-                    memo,
-                    discount,
-                    tt,
-                    pvs,
-                )
-                value = _discounted_value(opponent, discount)
-                first = False
-            else:
-                edge = min(alpha + 1e-12, 1.0)
-                low, high = _child_window(alpha, edge, discount)
-                opponent = _search_value(
-                    model,
-                    *child,
-                    depth - 1,
-                    low,
-                    high,
-                    memo,
-                    discount,
-                    tt,
-                    pvs,
-                )
-                value = _discounted_value(opponent, discount)
-                if alpha < value < beta:
-                    low, high = _child_window(alpha, beta, discount)
-                    opponent = _search_value(
-                        model,
-                        *child,
-                        depth - 1,
-                        low,
-                        high,
-                        memo,
-                        discount,
-                        tt,
-                        pvs,
-                    )
-                    value = _discounted_value(opponent, discount)
-        if value > best:
-            best = value
-            best_move = move
-        if value > alpha:
-            alpha = value
-        if alpha >= beta:
-            break
-    if tt is not None:
-        if best <= alpha_orig:
-            flag = _TT_UPPER
-        elif best >= beta:
-            flag = _TT_LOWER
-        else:
-            flag = _TT_EXACT
-        tt[key] = (depth, flag, best, best_move)
-    return best
+    packed = (
+        model._pack_inference()
+        if packed_inference_ok(model)
+        else None
+    )
+    return _search_core(
+        model,
+        packed,
+        us,
+        them,
+        ep,
+        depth,
+        alpha,
+        beta,
+        memo,
+        discount,
+        tt,
+        pvs,
+        hints,
+        use_unstoppable=use_unstoppable,
+        control=control,
+    )
 
 
 def _search_child(
-    model: ValueNetwork,
+    model: Model,
     child: tuple[int, int, int],
     depth: int,
     alpha: float,
     beta: float,
     memo: dict[tuple[int, int, int], float] | None,
     discount: float,
-    tt: dict[tuple[int, int, int], tuple[int, int, float, pr.Move | None]]
-    | None = None,
+    tt: _TTTable | None = None,
+    hints: _TTHints | None = None,
 ) -> float:
     low, high = _child_window(alpha, beta, discount)
     return _search_value(
-        model, *child, depth, low, high, memo, discount, tt
+        model, *child, depth, low, high, memo, discount, tt, True, hints
     )
 
 
 def _search_move_value(
-    model: ValueNetwork,
+    model: Model,
     us: int,
     them: int,
     ep: int,
@@ -924,16 +1784,17 @@ def _search_move_value(
     beta: float = 1.0,
     memo: dict[tuple[int, int, int], float] | None = None,
     discount: float = 1.0,
-    tt: dict[tuple[int, int, int], tuple[int, int, float, pr.Move | None]]
-    | None = None,
+    tt: _TTTable | None = None,
+    hints: _TTHints | None = None,
 ) -> float:
     """Return the mover's win probability after legal ``move`` at ``depth``.
 
     ``move`` must be legal in the position.  ``alpha`` and ``beta`` bound the
     mover's value as in :func:`_search_value`; the result is exact inside the
     window and a bound otherwise.  Non-terminal values are capped below 1.0.
-    ``memo`` is passed through to the leaf transposition cache, and
-    ``discount`` applies the per-ply win-delay penalty.
+    ``memo`` is passed through to the leaf transposition cache, ``tt`` and
+    ``hints`` are the shared transposition-table and move-hint dictionaries,
+    and ``discount`` applies the per-ply win-delay penalty.
     """
     if move[1] & pr.RANK_8:
         return 1.0
@@ -941,16 +1802,16 @@ def _search_move_value(
     if not pr.has_legal_move(*child):
         return 1.0
     opponent = _search_child(
-        model, child, depth - 1, alpha, beta, memo, discount, tt
+        model, child, depth - 1, alpha, beta, memo, discount, tt, hints
     )
     score = _discounted_value(opponent, discount)
     # Keep non-terminal scores strictly below 1.0 so a saturated model
     # cannot tie with an immediate win.
-    return min(score, math.nextafter(1.0, 0.0))
+    return min(score, _NEXTAFTER_1)
 
 
 def choose_move(
-    model: ValueNetwork,
+    model: Model,
     us: int,
     them: int,
     ep: int,
@@ -959,43 +1820,76 @@ def choose_move(
     epsilon: float = 0.0,
     search_depth: int = DEFAULT_SEARCH_DEPTH,
     win_delay_penalty: float = DEFAULT_WIN_DELAY_PENALTY,
+    exact_endgame: bool = False,
+    tt: _TTTable | None = None,
+    hints: _TTHints | None = None,
+    memo: _LeafMemo | None = None,
+    time_limit: float | None = None,
+    stop_event: threading.Event | None = None,
 ) -> pr.Move:
     """Pick the legal move with the highest estimated win probability.
 
     With ``search_depth=1`` every legal successor is scored directly by the
-    value network.  Deeper settings run a negamax alpha-beta search over the
-    same network: each value is the mover's win probability, terminal wins
-    score ``1.0``, and leaves are evaluated with the network.
+    value network.  Deeper settings run iterative-deepening negamax
+    alpha-beta with PVS and a transposition table over the same network:
+    each value is the mover's win probability, terminal wins score ``1.0``,
+    and leaves are evaluated with the network.
     ``win_delay_penalty`` discounts values by ``1 - win_delay_penalty`` per
-    ply so faster wins score higher.  With probability ``epsilon`` a random
-    legal move is played instead, for exploration during self-play.  Ties
-    are broken randomly when ``rng`` is supplied.  With ``rng=None`` and
-    ``epsilon == 0`` the first highest-scoring move is returned; with
-    ``epsilon > 0`` an unseeded RNG is created for exploration and
-    tie-breaking.
+    ply so faster wins score higher.  When ``exact_endgame`` is true and
+    ``search_depth > 1``, positions with at most ``EXACT_ENDGAME_MAX_PAWNS``
+    pawns are solved exactly for fastest win / slowest loss.  With probability
+    ``epsilon`` a random legal move is played instead, for exploration during
+    self-play.  Ties are broken randomly when ``rng`` is supplied.  With
+    ``rng=None`` and ``epsilon == 0`` the first highest-scoring move is
+    returned; with ``epsilon > 0`` an unseeded RNG is created for exploration
+    and tie-breaking.
+
+    ``tt``, ``hints`` and ``memo`` may be supplied to reuse search tables
+    across moves of a game (the model and ``win_delay_penalty`` must remain
+    fixed while they are shared).  ``time_limit`` bounds the search in
+    seconds: iterative deepening stops before starting or finishing a depth
+    past the deadline and returns the best move from the last completed
+    depth.  ``stop_event`` cancels the search cooperatively when set.  The
+    ``time_limit`` and ``stop_event`` options apply to the deeper search
+    path; one-ply evaluation returns immediately without checking them.
 
     Raises:
         ValueError: If ``epsilon`` is outside ``[0, 1]``, ``search_depth``
             is not a positive integer, ``win_delay_penalty`` is outside
-            ``[0, 1)``, or no legal move exists in the position.
+            ``[0, 1)``, ``time_limit`` is not a positive number or None, or
+            no legal move exists in the position.
     """
-    if not 0.0 <= epsilon <= 1.0:
-        raise ValueError("epsilon must be between 0 and 1")
+    _validate_epsilon(epsilon)
     _validate_search_depth(search_depth)
     _validate_win_delay_penalty(win_delay_penalty)
+    _validate_time_limit(time_limit)
     discount = 1.0 - win_delay_penalty
-    moves = pr.generate_moves(us, them, ep)
-    if not moves:
-        raise ValueError("no legal moves available")
-    if epsilon > 0.0:
-        rng = random.Random() if rng is None else rng
-        if rng.random() < epsilon:
-            return rng.choice(moves)
     if search_depth == 1:
-        scored = [
-            (move, _score_legal_move(model, us, them, ep, move, discount))
-            for move in moves
-        ]
+        moves = pr.generate_moves(us, them, ep)
+        if not moves:
+            raise ValueError("no legal moves available")
+        if epsilon > 0.0:
+            rng = random.Random() if rng is None else rng
+            if rng.random() < epsilon:
+                return rng.choice(moves)
+        if packed_inference_ok(model):
+            packed = model._pack_inference()
+            scored = [
+                (
+                    move,
+                    1.0
+                    if move[1] & pr.RANK_8
+                    else _score_child_packed(
+                        model, packed, us, them, ep, move, discount
+                    ),
+                )
+                for move in moves
+            ]
+        else:
+            scored = [
+                (move, _score_legal_move(model, us, them, ep, move, discount))
+                for move in moves
+            ]
         best_score = max(score for _, score in scored)
         best_moves = [move for move, score in scored if score == best_score]
         if rng is None:
@@ -1003,34 +1897,80 @@ def choose_move(
         return rng.choice(best_moves)
     else:
         ordered = _gen_ordered(us, them, ep)
-        for move in ordered:
-            if move[1] & pr.RANK_8:
-                return move
-        tt: dict[
-            tuple[int, int, int], tuple[int, int, float, pr.Move | None]
-        ] = {}
-        memo: dict[tuple[int, int, int], float] = {}
+        if not ordered:
+            raise ValueError("no legal moves available")
+        if epsilon > 0.0:
+            rng = random.Random() if rng is None else rng
+            if rng.random() < epsilon:
+                return rng.choice(ordered)
+        control: _SearchControl | None = None
+        if time_limit is not None or stop_event is not None:
+            deadline = (
+                time.monotonic() + time_limit
+                if time_limit is not None
+                else None
+            )
+            control = _SearchControl(
+                deadline=deadline, stop_event=stop_event
+            )
+        if (
+            exact_endgame
+            and us.bit_count() + them.bit_count() <= EXACT_ENDGAME_MAX_PAWNS
+        ):
+            try:
+                return _choose_exact_endgame_move(
+                    us, them, ep, ordered, rng=rng, control=control
+                )
+            except _SearchAborted:
+                return ordered[0]
+        packed = (
+            model._pack_inference()
+            if packed_inference_ok(model)
+            else None
+        )
+        if tt is None:
+            tt = {}
+        if hints is None:
+            hints = {}
+        if memo is None:
+            memo = {}
         best_move = ordered[0]
         best_value = -1.0
         for depth in range(1, search_depth + 1):
-            if best_move in ordered:
-                index = ordered.index(best_move)
-                if index:
-                    ordered[0], ordered[index] = ordered[index], ordered[0]
+            if control is not None:
+                try:
+                    control.check()
+                except _SearchAborted:
+                    break
+            if best_move != ordered[0]:
+                for index, cand in enumerate(ordered):
+                    if cand == best_move:
+                        ordered[0], ordered[index] = ordered[index], ordered[0]
+                        break
             alpha = 0.0
             local_best = ordered[0]
             local_value = -1.0
-            for move in ordered:
-                if move[1] & pr.RANK_8:
-                    value = 1.0
-                else:
-                    child = pr.make_child(us, them, ep, move)
-                    if not pr.has_legal_move(*child):
+            scored = []
+            try:
+                for move in ordered:
+                    if control is not None:
+                        control.check()
+                    if move[1] & pr.RANK_8:
                         value = 1.0
                     else:
-                        low, high = _child_window(alpha, 1.0, discount)
-                        opponent = _search_value(
+                        child = pr.make_child(us, them, ep, move)
+                        if rng is None:
+                            low, high = _child_window(alpha, 1.0, discount)
+                        else:
+                            # Keep exact ties inside the search window while
+                            # pruning strictly worse root moves.
+                            tie_alpha = max(0.0, local_value - 1e-12)
+                            low, high = _child_window(
+                                tie_alpha, 1.0, discount
+                            )
+                        opponent = _search_core(
                             model,
+                            packed,
                             *child,
                             depth - 1,
                             low,
@@ -1038,52 +1978,270 @@ def choose_move(
                             memo,
                             discount,
                             tt,
+                            True,
+                            hints,
+                            use_unstoppable=True,
+                            control=control,
                         )
-                        value = _discounted_value(opponent, discount)
-                        value = min(value, math.nextafter(1.0, 0.0))
-                if value > local_value:
-                    local_value = value
-                    local_best = move
-                if value > alpha:
-                    alpha = value
-                if alpha >= 1.0:
-                    break
-            best_move = local_best
-            best_value = local_value
+                        if opponent == 0.0 and not pr.has_legal_move(*child):
+                            value = 1.0
+                        else:
+                            value = _discounted_value(opponent, discount)
+                            value = min(value, _NEXTAFTER_1)
+                    scored.append((move, value))
+                    if value > local_value:
+                        local_value = value
+                        local_best = move
+                    if value > alpha:
+                        alpha = value
+                    if rng is None and alpha >= 1.0:
+                        break
+            except _SearchAborted:
+                break
+            if rng is None:
+                best_move = local_best
+                best_value = local_value
+            else:
+                best_value = max(score for _, score in scored)
+                best_moves = [
+                    move for move, score in scored if score == best_value
+                ]
+                best_move = rng.choice(best_moves)
             if best_value >= 1.0:
                 break
         return best_move
 
 
+def _score_child_packed(
+    model: Model,
+    packed: _PackedWeights,
+    us: int,
+    them: int,
+    ep: int,
+    move: pr.Move,
+    discount: float,
+) -> float:
+    child = pr.make_child(us, them, ep, move)
+    if not pr.has_legal_move(*child):
+        return 1.0
+    score = _discounted_value(
+        model._predict_packed(position_features(*child), packed),
+        discount,
+    )
+    return min(score, _NEXTAFTER_1)
+
+
+def _run_ponder_search(
+    model: Model,
+    state: tuple[int, int, int],
+    event: threading.Event,
+    search_depth: int,
+    win_delay_penalty: float,
+    exact_endgame: bool,
+    tt: _TTTable,
+    hints: _TTHints,
+    memo: _LeafMemo,
+    table_lock: threading.Lock,
+) -> None:
+    """Run one cancellable background search without retaining the chooser."""
+    try:
+        with table_lock:
+            choose_move(
+                model,
+                *state,
+                rng=None,
+                epsilon=0.0,
+                search_depth=search_depth,
+                win_delay_penalty=win_delay_penalty,
+                exact_endgame=exact_endgame,
+                tt=tt,
+                hints=hints,
+                memo=memo,
+                stop_event=event,
+            )
+    except _SearchAborted:
+        pass
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+
+
+class _GameChooser:
+    """Callable per-game move chooser with shared tables and pondering."""
+
+    def __init__(
+        self,
+        model: Model,
+        *,
+        rng: random.Random | None,
+        epsilon: float,
+        search_depth: int,
+        win_delay_penalty: float,
+        time_limit: float | None,
+        ponder: bool,
+        ponder_max_depth: int,
+    ) -> None:
+        self.model = model
+        self.rng = rng
+        self.epsilon = epsilon
+        self.search_depth = search_depth
+        self.win_delay_penalty = win_delay_penalty
+        self.time_limit = time_limit
+        self.ponder = ponder
+        self.ponder_max_depth = ponder_max_depth
+        self.tt: _TTTable = {}
+        self.hints: _TTHints = {}
+        self.memo: _LeafMemo = {}
+        self._lifecycle_lock = threading.Lock()
+        self._table_lock = threading.Lock()
+        self._stop_event: threading.Event | None = None
+        self._thread: threading.Thread | None = None
+        self._closed = False
+
+    def _stop_ponder_locked(self) -> None:
+        event = self._stop_event
+        thread = self._thread
+        self._stop_event = None
+        self._thread = None
+        if event is not None:
+            event.set()
+        if (
+            thread is not None
+            and thread is not threading.current_thread()
+        ):
+            thread.join()
+
+    def _stop_ponder(self) -> None:
+        with self._lifecycle_lock:
+            self._stop_ponder_locked()
+
+    def close(self) -> None:
+        """Stop any background pondering search and disable new pondering."""
+        with self._lifecycle_lock:
+            self._closed = True
+            self._stop_ponder_locked()
+
+    def __enter__(self) -> _GameChooser:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: object,
+        exc_value: object,
+        traceback_obj: object,
+    ) -> bool:
+        self.close()
+        return False
+
+    def __del__(self) -> None:
+        try:
+            self._stop_ponder()
+        except Exception:
+            pass
+
+    def start_pondering(self, state: tuple[int, int, int]) -> None:
+        """Start (or restart) background pondering from ``state``."""
+        if not self.ponder or self.search_depth <= 1:
+            return
+        with self._lifecycle_lock:
+            if self._closed:
+                return
+            self._stop_ponder_locked()
+            event = threading.Event()
+            thread = threading.Thread(
+                target=_run_ponder_search,
+                args=(
+                    self.model,
+                    state,
+                    event,
+                    max(self.search_depth, self.ponder_max_depth),
+                    self.win_delay_penalty,
+                    self.search_depth > 1,
+                    self.tt,
+                    self.hints,
+                    self.memo,
+                    self._table_lock,
+                ),
+                name="pawnrace-ponder",
+                daemon=True,
+            )
+            self._stop_event = event
+            self._thread = thread
+            thread.start()
+
+    def __call__(self, us: int, them: int, ep: int) -> pr.Move:
+        start = time.monotonic()
+        self._stop_ponder()
+        time_limit = self.time_limit
+        if time_limit is not None:
+            remaining = time_limit - (time.monotonic() - start)
+            time_limit = max(remaining, 1e-3)
+        with self._table_lock:
+            move = choose_move(
+                self.model,
+                us,
+                them,
+                ep,
+                rng=self.rng,
+                epsilon=self.epsilon,
+                search_depth=self.search_depth,
+                win_delay_penalty=self.win_delay_penalty,
+                exact_endgame=(self.search_depth > 1),
+                tt=self.tt,
+                hints=self.hints,
+                memo=self.memo,
+                time_limit=time_limit,
+            )
+        if self.ponder and not (move[1] & pr.RANK_8):
+            child = pr.make_child(us, them, ep, move)
+            if pr.has_legal_move(*child):
+                self.start_pondering(child)
+        return move
+
+
 def make_chooser(
-    model: ValueNetwork,
+    model: Model,
     *,
     rng: random.Random | None = None,
     epsilon: float = 0.0,
     search_depth: int = DEFAULT_SEARCH_DEPTH,
     win_delay_penalty: float = DEFAULT_WIN_DELAY_PENALTY,
+    time_limit: float | None = DEFAULT_MOVE_TIME_LIMIT,
+    ponder: bool = True,
+    ponder_max_depth: int = DEFAULT_PONDER_MAX_DEPTH,
 ) -> pr.MoveChooser:
-    """Return a ``pawnrace.play_game`` callback backed by ``model``.
+    """Return a per-game ``pawnrace.play_game`` callback backed by ``model``.
 
-    ``search_depth``, ``win_delay_penalty`` and ``epsilon`` are forwarded to
-    :func:`choose_move`; invalid values raise ``ValueError`` immediately.
+    The returned chooser keeps its transposition table, move hints and leaf
+    memo across all moves of a game, stops any background pondering before
+    each own move, and starts pondering on the opponent's turn after each
+    move.  ``rng``, ``epsilon``, ``search_depth``, ``win_delay_penalty`` and
+    ``time_limit`` are forwarded to :func:`choose_move`; exact endgame solving
+    is enabled automatically when ``search_depth > 1``.  ``time_limit`` bounds
+    each own-turn search (default :data:`DEFAULT_MOVE_TIME_LIMIT`) except at
+    ``search_depth == 1``, where the one-ply evaluation returns immediately.
+    ``ponder_max_depth`` caps background iterative deepening (default
+    :data:`DEFAULT_PONDER_MAX_DEPTH`); with ``ponder=False`` no background
+    thread starts.  Use the returned chooser as a context manager or call
+    ``close()`` to stop pondering when the game ends.  Invalid values raise
+    ``ValueError`` immediately.
     """
     _validate_search_depth(search_depth)
     _validate_win_delay_penalty(win_delay_penalty)
-
-    def chooser(us: int, them: int, ep: int) -> pr.Move:
-        return choose_move(
-            model,
-            us,
-            them,
-            ep,
-            rng=rng,
-            epsilon=epsilon,
-            search_depth=search_depth,
-            win_delay_penalty=win_delay_penalty,
-        )
-
-    return chooser
+    _validate_epsilon(epsilon)
+    _validate_time_limit(time_limit)
+    _validate_search_depth(ponder_max_depth)
+    if not isinstance(ponder, bool):
+        raise ValueError("ponder must be a boolean")
+    return _GameChooser(
+        model,
+        rng=rng,
+        epsilon=epsilon,
+        search_depth=search_depth,
+        win_delay_penalty=win_delay_penalty,
+        time_limit=time_limit,
+        ponder=ponder,
+        ponder_max_depth=ponder_max_depth,
+    )
 
 
 def _gap_options(gap: str | None) -> str:
@@ -1097,8 +2255,11 @@ def _gap_options(gap: str | None) -> str:
     return normalized
 
 
+gap_options = _gap_options
+
+
 def score_gap_pair(
-    model: ValueNetwork,
+    model: Model,
     white_gap: str,
     black_gap: str,
     *,
@@ -1127,7 +2288,7 @@ def score_gap_pair(
 
 
 def score_gap_pairs(
-    model: ValueNetwork,
+    model: Model,
     *,
     white_gap: str | None = None,
     black_gap: str | None = None,
@@ -1139,6 +2300,10 @@ def score_gap_pairs(
     restricts the list to the 8 combinations compatible with it; fixing both
     leaves a single pair.  ``search_depth`` is forwarded to
     :func:`score_gap_pair`.
+
+    Raises:
+        ValueError: If either gap is not a letter from ``a`` to ``h`` or
+            ``search_depth`` is not a positive integer.
     """
     white_options = _gap_options(white_gap)
     black_options = _gap_options(black_gap)
@@ -1158,7 +2323,7 @@ def score_gap_pairs(
 
 
 def choose_gaps(
-    model: ValueNetwork,
+    model: Model,
     *,
     rng: random.Random | None = None,
     epsilon: float = 0.0,
@@ -1182,8 +2347,7 @@ def choose_gaps(
             is not a positive integer, or a supplied gap is not a letter
             from ``a`` to ``h``.
     """
-    if not 0.0 <= epsilon <= 1.0:
-        raise ValueError("epsilon must be between 0 and 1")
+    _validate_epsilon(epsilon)
     _validate_search_depth(search_depth)
     white_options = _gap_options(white_gap)
     black_options = _gap_options(black_gap)
@@ -1209,794 +2373,135 @@ def choose_gaps(
     return rng.choice(best_pairs)
 
 
-def make_gap_chooser(
-    model: ValueNetwork,
+def _choose_gaps_fast(
+    model: Model,
     *,
     rng: random.Random | None = None,
     epsilon: float = 0.0,
     search_depth: int = DEFAULT_GAP_SEARCH_DEPTH,
+    win_delay_penalty: float = DEFAULT_WIN_DELAY_PENALTY,
+) -> tuple[str, str]:
+    """Choose Black's gap pair over the 32 canonical mirrored openings.
+
+    Shares one TT/memo/hints table across all canonical openings and averages
+    each pair with its horizontal mirror for exact left-right symmetry.
+    When ``search_depth >= 4``, successive halving screens all 32 canonical
+    pairs at depth 2, refines the top 10 at depth 4 (for depths above 4), and
+    scores the top finalists at ``search_depth``.
+    ``win_delay_penalty`` is applied by deeper searches.
+
+    Raises:
+        ValueError: If ``epsilon`` is outside ``[0, 1]``, ``search_depth``
+            is not a positive integer, or ``win_delay_penalty`` is outside
+            ``[0, 1)``.
+    """
+    _validate_epsilon(epsilon)
+    _validate_search_depth(search_depth)
+    _validate_win_delay_penalty(win_delay_penalty)
+    if epsilon > 0.0:
+        rng = random.Random() if rng is None else rng
+        if rng.random() < epsilon:
+            wg, bg = rng.choice(_CANONICAL_GAP_PAIRS)
+            if rng.random() < 0.5:
+                files = pr.FILES
+                wg = files[7 - files.index(wg)]
+                bg = files[7 - files.index(bg)]
+            return wg, bg
+    packed = (
+        model._pack_inference() if packed_inference_ok(model) else None
+    )
+    discount = 1.0 - win_delay_penalty
+    tt: _TTTable = {}
+    hints: _TTHints = {}
+    memo: dict[tuple[int, int, int], float] = {}
+    files = pr.FILES
+    def _score_pair(
+        wg: str, bg: str, depth: int
+    ) -> tuple[tuple[str, str], float]:
+        mw, mb = files[7 - files.index(wg)], files[7 - files.index(bg)]
+        s1 = pr.initial_position(wg, bg)
+        s2 = pr.initial_position(mw, mb)
+        if depth == 1:
+            if packed is not None:
+                w1 = model._predict_packed(position_features(*s1), packed)
+                w2 = model._predict_packed(position_features(*s2), packed)
+            else:
+                w1 = evaluate_position(model, *s1)
+                w2 = evaluate_position(model, *s2)
+        else:
+            w1 = _search_core(
+                model, packed, *s1, depth, 0.0, 1.0,
+                memo, discount, tt, True, hints, use_unstoppable=True,
+            )
+            w2 = _search_core(
+                model, packed, *s2, depth, 0.0, 1.0,
+                memo, discount, tt, True, hints, use_unstoppable=True,
+            )
+        return (wg, bg), 1.0 - 0.5 * (w1 + w2)
+
+    if search_depth >= 4:
+        # Successive halving: screen all 32 canonical pairs at depth 2,
+        # refine the top 10 at depth 4, then score the top 4 at target depth.
+        stages: list[tuple[int, int]] = [(2, 10)]
+        if search_depth > 4:
+            stages.append((4, 4))
+        candidates = list(_CANONICAL_GAP_PAIRS)
+        for stage_depth, keep in stages:
+            stage_candidates = list(candidates)
+            if rng is not None:
+                rng.shuffle(stage_candidates)
+            stage_scored = [
+                _score_pair(wg, bg, stage_depth)
+                for wg, bg in stage_candidates
+            ]
+            stage_scored.sort(key=lambda item: item[1], reverse=True)
+            candidates = [pair for pair, _ in stage_scored[:keep]]
+    else:
+        candidates = list(_CANONICAL_GAP_PAIRS)
+    scored = [_score_pair(wg, bg, search_depth) for wg, bg in candidates]
+    best_score = max(score for _, score in scored)
+    best_pairs = [pair for pair, score in scored if score == best_score]
+    if rng is None:
+        return best_pairs[0]
+    return rng.choice(best_pairs)
+
+
+def make_gap_chooser(
+    model: Model,
+    *,
+    rng: random.Random | None = None,
+    epsilon: float = 0.0,
+    search_depth: int = DEFAULT_GAP_SEARCH_DEPTH,
+    win_delay_penalty: float = DEFAULT_WIN_DELAY_PENALTY,
 ) -> pr.GapChooser:
     """Return a ``pawnrace.play_game`` gap callback for Black.
 
-    ``search_depth`` controls how each opening is scored; it defaults to
-    :data:`DEFAULT_GAP_SEARCH_DEPTH` and an invalid value raises
-    ``ValueError`` immediately.
+    Evaluates the 32 canonical mirrored openings with a shared transposition
+    table and mirror averaging.  ``search_depth`` defaults to
+    :data:`DEFAULT_GAP_SEARCH_DEPTH` and invalid values raise ``ValueError``
+    immediately.
     """
     _validate_search_depth(search_depth)
+    _validate_epsilon(epsilon)
+    _validate_win_delay_penalty(win_delay_penalty)
 
     def gap_chooser() -> str:
         return "".join(
-            choose_gaps(
+            _choose_gaps_fast(
                 model,
                 rng=rng,
                 epsilon=epsilon,
                 search_depth=search_depth,
+                win_delay_penalty=win_delay_penalty,
             )
         )
 
     return gap_chooser
 
 
-@dataclass(frozen=True)
-class TrainingExample:
-    """A position and its training target in ``[0, 1]`` for the mover.
-
-    The target is the eventual outcome or a lambda-return bootstrapped from
-    the network's own predictions.
-    """
-
-    features: Features
-    outcome: float
-
-
-@dataclass(frozen=True)
-class SelfPlayGame:
-    """The moves and training data produced by one self-play game."""
-
-    gaps: tuple[str, str]
-    moves: tuple[pr.Move, ...]
-    winner: bool | None  # True for White, False for Black, None if capped
-    examples: tuple[TrainingExample, ...]
-
-
-@dataclass(frozen=True)
-class GenerationStats:
-    """Training statistics for one self-play generation."""
-
-    generation: int
-    games: int
-    examples: int  # fresh self-play examples before mirror augmentation
-    loss: float
-    epsilon: float
-    white_wins: int
-    black_wins: int
-    draws: int
-
-
-def self_play_game(
-    model: ValueNetwork,
-    *,
-    rng: random.Random | None = None,
-    epsilon: float = 0.0,
-    white_gap: str | None = None,
-    black_gap: str | None = None,
-    max_plies: int = 200,
-    search_depth: int = 1,
-    td_lambda: float = 1.0,
-    win_delay_penalty: float = 0.0,
-) -> SelfPlayGame:
-    """Play one game against itself and label every visited position.
-
-    Black chooses the starting position by evaluating every gap combination
-    compatible with any supplied ``white_gap``/``black_gap`` (all 64 when
-    both are omitted), with the same epsilon exploration as move selection.
-    Each example stores the normalised position and a win-probability target
-    for the side to move.  With ``td_lambda=1.0`` and
-    ``win_delay_penalty=0.0`` the target is the final outcome (``1.0`` win,
-    ``0.0`` loss, ``0.5`` capped by ``max_plies``).  Smaller lambda values
-    use lambda-returns bootstrapped from the network's own predictions of
-    later positions (``0.0`` is one-step TD).  A positive
-    ``win_delay_penalty`` discounts future plies by ``1 - penalty`` so faster
-    wins have higher targets.  Self-play defaults to fast one-ply move
-    selection; pass ``search_depth`` to use deeper alpha-beta search.
-
-    Raises:
-        ValueError: If ``max_plies`` or ``search_depth`` is not a positive
-            integer, ``td_lambda`` is not a finite number in ``[0, 1]``,
-            ``win_delay_penalty`` is not in ``[0, 1)``, ``epsilon`` is
-            outside ``[0, 1]``, or a supplied gap is not a letter from ``a``
-            to ``h``.
-    """
-    if (
-        not isinstance(max_plies, int)
-        or isinstance(max_plies, bool)
-        or max_plies <= 0
-    ):
-        raise ValueError("max_plies must be a positive integer")
-    _validate_search_depth(search_depth)
-    _validate_td_lambda(td_lambda)
-    _validate_win_delay_penalty(win_delay_penalty)
-    if not 0.0 <= epsilon <= 1.0:
-        raise ValueError("epsilon must be between 0 and 1")
-    if rng is None:
-        rng = random.Random()
-    if white_gap is None or black_gap is None:
-        white_gap, black_gap = choose_gaps(
-            model,
-            rng=rng,
-            epsilon=epsilon,
-            white_gap=white_gap,
-            black_gap=black_gap,
-        )
-    else:
-        white_gap = _gap_options(white_gap)
-        black_gap = _gap_options(black_gap)
-    state = pr.initial_position(white_gap, black_gap)
-    turn_white = True
-    recorded: list[tuple[Features, bool]] = []
-    played: list[pr.Move] = []
-    winner: bool | None = None
-
-    for _ in range(max_plies):
-        moves = pr.generate_moves(*state)
-        if not moves:
-            winner = not turn_white
-            break
-        recorded.append((position_features(*state), turn_white))
-        move = choose_move(
-            model,
-            *state,
-            rng=rng,
-            epsilon=epsilon,
-            search_depth=search_depth,
-            win_delay_penalty=win_delay_penalty,
-        )
-        played.append(move)
-        if move[1] & pr.RANK_8:
-            winner = turn_white
-            break
-        state = pr.make_child(*state, move)
-        if not pr.has_legal_move(*state):
-            winner = turn_white
-            break
-        turn_white = not turn_white
-
-    discount = 1.0 - win_delay_penalty
-    returns = [0.0] * len(recorded)
-    if recorded:
-        final_outcome = (
-            0.5
-            if winner is None
-            else (1.0 if recorded[-1][1] == winner else 0.0)
-        )
-        returns[-1] = 2.0 * final_outcome - 1.0
-        for index in range(len(recorded) - 2, -1, -1):
-            next_value = model.predict(recorded[index + 1][0])
-            next_q = 2.0 * next_value - 1.0
-            returns[index] = -discount * (
-                (1.0 - td_lambda) * next_q
-                + td_lambda * returns[index + 1]
-            )
-    outcomes = [0.5 * (1.0 + q) for q in returns]
-    examples = tuple(
-        TrainingExample(features=features, outcome=outcome)
-        for (features, _), outcome in zip(recorded, outcomes, strict=True)
-    )
-    return SelfPlayGame(
-        gaps=(white_gap, black_gap),
-        moves=tuple(played),
-        winner=winner,
-        examples=examples,
-    )
-
-
-@dataclass
-class _Gradients:
-    """Mean gradients for one :class:`ValueNetwork` parameter set."""
-
-    hidden_weights: list[list[float]]
-    hidden_bias: list[float]
-    output_weights: list[float]
-    output_bias: float
-
-
-class _AdamOptimizer:
-    """AdamW state for a :class:`ValueNetwork` (used while training).
-
-    Weight decay ``l2`` is decoupled from the adaptive gradient update:
-    weights are multiplied by ``1 - learning_rate * l2`` each step, while
-    biases are not decayed.
-    """
-
-    def __init__(
-        self,
-        model: ValueNetwork,
-        *,
-        beta1: float = 0.9,
-        beta2: float = 0.999,
-        epsilon: float = 1e-8,
-    ) -> None:
-        self.beta1 = beta1
-        self.beta2 = beta2
-        self.epsilon = epsilon
-        self.steps = 0
-        self.m_hidden_w = [
-            [0.0] * model.input_dim for _ in range(model.hidden_dim)
-        ]
-        self.v_hidden_w = [
-            [0.0] * model.input_dim for _ in range(model.hidden_dim)
-        ]
-        self.m_hidden_b = [0.0] * model.hidden_dim
-        self.v_hidden_b = [0.0] * model.hidden_dim
-        self.m_output_w = [0.0] * model.hidden_dim
-        self.v_output_w = [0.0] * model.hidden_dim
-        self.m_output_b = 0.0
-        self.v_output_b = 0.0
-
-    def step(
-        self,
-        model: ValueNetwork,
-        grads: _Gradients,
-        *,
-        learning_rate: float,
-        l2: float,
-    ) -> None:
-        """Apply one AdamW update to ``model`` using mean gradients.
-
-        Raises:
-            ValueError: If this optimizer's state dimensions do not match
-                ``model``.
-        """
-        if (
-            len(self.m_hidden_w) != model.hidden_dim
-            or any(
-                len(row) != model.input_dim for row in self.m_hidden_w
-            )
-            or len(self.v_hidden_w) != model.hidden_dim
-            or any(
-                len(row) != model.input_dim for row in self.v_hidden_w
-            )
-            or len(self.m_hidden_b) != model.hidden_dim
-            or len(self.v_hidden_b) != model.hidden_dim
-            or len(self.m_output_w) != model.hidden_dim
-            or len(self.v_output_w) != model.hidden_dim
-        ):
-            raise ValueError(
-                "optimizer state does not match model dimensions"
-            )
-        self.steps += 1
-        beta1 = self.beta1
-        beta2 = self.beta2
-        lr_t = (
-            learning_rate
-            * math.sqrt(1.0 - beta2**self.steps)
-            / (1.0 - beta1**self.steps)
-        )
-        epsilon = self.epsilon
-        decay = 1.0 - learning_rate * l2
-
-        def update(
-            value: float,
-            grad: float,
-            m: float,
-            v: float,
-            *,
-            weight_decay: float = 1.0,
-        ) -> tuple[float, float, float]:
-            m = beta1 * m + (1.0 - beta1) * grad
-            v = beta2 * v + (1.0 - beta2) * grad * grad
-            value = value * weight_decay - lr_t * m / (
-                math.sqrt(v) + epsilon
-            )
-            return value, m, v
-
-        model.output_bias, self.m_output_b, self.v_output_b = update(
-            model.output_bias,
-            grads.output_bias,
-            self.m_output_b,
-            self.v_output_b,
-        )
-        grad_output_w = grads.output_weights
-        grad_hidden_b = grads.hidden_bias
-        grad_hidden_w = grads.hidden_weights
-        for j in range(model.hidden_dim):
-            (
-                model.output_weights[j],
-                self.m_output_w[j],
-                self.v_output_w[j],
-            ) = update(
-                model.output_weights[j],
-                grad_output_w[j],
-                self.m_output_w[j],
-                self.v_output_w[j],
-                weight_decay=decay,
-            )
-            (
-                model.hidden_bias[j],
-                self.m_hidden_b[j],
-                self.v_hidden_b[j],
-            ) = update(
-                model.hidden_bias[j],
-                grad_hidden_b[j],
-                self.m_hidden_b[j],
-                self.v_hidden_b[j],
-            )
-            row = model.hidden_weights[j]
-            grad_row = grad_hidden_w[j]
-            m_row = self.m_hidden_w[j]
-            v_row = self.v_hidden_w[j]
-            for i in range(model.input_dim):
-                row[i], m_row[i], v_row[i] = update(
-                    row[i],
-                    grad_row[i],
-                    m_row[i],
-                    v_row[i],
-                    weight_decay=decay,
-                )
-
-
-def _batch_step(
-    model: ValueNetwork,
-    batch: Sequence[TrainingExample],
-    *,
-    learning_rate: float,
-    l2: float,
-    optimizer: _AdamOptimizer | None = None,
-) -> float:
-    input_dim = model.input_dim
-    hidden_dim = model.hidden_dim
-    total_loss = 0.0
-    hidden_rows: list[list[float]] = []
-    deltas: list[float] = []
-
-    for example in batch:
-        hidden, logit = model._forward(example.features)
-        probability = _sigmoid(logit)
-        clamped = min(max(probability, 1e-12), 1.0 - 1e-12)
-        total_loss -= (
-            example.outcome * math.log(clamped)
-            + (1.0 - example.outcome) * math.log(1.0 - clamped)
-        )
-        deltas.append(probability - example.outcome)
-        hidden_rows.append(hidden)
-
-    count = len(batch)
-    features_cols = [
-        [example.features[i] for example in batch]
-        for i in range(input_dim)
-    ]
-    grad_output_b = math.fsum(deltas)
-    grad_output_w = [0.0] * hidden_dim
-    grad_hidden_b = [0.0] * hidden_dim
-    grad_hidden_w = [[0.0] * input_dim for _ in range(hidden_dim)]
-    for j in range(hidden_dim):
-        out_weight = model.output_weights[j]
-        grad_w = 0.0
-        grad_b = 0.0
-        hidden_deltas = [0.0] * count
-        for index in range(count):
-            activation = hidden_rows[index][j]
-            delta = deltas[index]
-            grad_w += delta * activation
-            hidden_delta = (
-                delta * out_weight * (1.0 - activation * activation)
-            )
-            grad_b += hidden_delta
-            hidden_deltas[index] = hidden_delta
-        grad_output_w[j] = grad_w
-        grad_hidden_b[j] = grad_b
-        grad_row = grad_hidden_w[j]
-        for i in range(input_dim):
-            grad_row[i] = math.sumprod(hidden_deltas, features_cols[i])
-
-    mean = 1.0 / count
-    if optimizer is None:
-        model.output_bias -= learning_rate * (grad_output_b * mean)
-        for j in range(hidden_dim):
-            model.output_weights[j] -= learning_rate * (
-                grad_output_w[j] * mean + l2 * model.output_weights[j]
-            )
-            model.hidden_bias[j] -= learning_rate * (
-                grad_hidden_b[j] * mean
-            )
-            row_weights = model.hidden_weights[j]
-            row_grad = grad_hidden_w[j]
-            model.hidden_weights[j] = [
-                weight - learning_rate * (grad * mean + l2 * weight)
-                for weight, grad in zip(row_weights, row_grad, strict=True)
-            ]
-    else:
-        optimizer.step(
-            model,
-            _Gradients(
-                hidden_weights=[
-                    [grad * mean for grad in row]
-                    for row in grad_hidden_w
-                ],
-                hidden_bias=[grad * mean for grad in grad_hidden_b],
-                output_weights=[grad * mean for grad in grad_output_w],
-                output_bias=grad_output_b * mean,
-            ),
-            learning_rate=learning_rate,
-            l2=l2,
-        )
-    return total_loss / count
-
-
-def fit(
-    model: ValueNetwork,
-    examples: Sequence[TrainingExample],
-    *,
-    epochs: int = 4,
-    batch_size: int = 32,
-    learning_rate: float = 0.05,
-    l2: float = 1e-4,
-    rng: random.Random | None = None,
-    optimizer: _AdamOptimizer | None = None,
-) -> float:
-    """Update ``model`` in place on labelled positions; return final loss.
-
-    With ``rng=None``, example shuffling is unseeded.  With
-    ``optimizer=None``, plain SGD with L2 weight decay is used; otherwise
-    its AdamW state is updated across calls (decoupled weight decay).
-    Returns ``0.0`` without updating when ``examples`` is empty.
-
-    Raises:
-        ValueError: If ``epochs`` or ``batch_size`` is not positive,
-            ``learning_rate`` is not positive and finite, ``l2`` is negative
-            or non-finite, an example has the wrong feature width,
-            non-finite features, or an outcome that is non-finite or outside
-            ``[0, 1]``, or ``optimizer`` state has different dimensions from
-            ``model``.
-    """
-    if epochs <= 0 or batch_size <= 0:
-        raise ValueError("epochs and batch_size must be positive")
-    if not math.isfinite(learning_rate) or learning_rate <= 0.0:
-        raise ValueError("learning_rate must be positive and finite")
-    if not math.isfinite(l2) or l2 < 0.0:
-        raise ValueError("l2 must be non-negative and finite")
-    if not examples:
-        return 0.0
-    for example in examples:
-        if (
-            len(example.features) != model.input_dim
-            or not all(math.isfinite(value) for value in example.features)
-        ):
-            raise ValueError(
-                "training features must be finite and match the model"
-            )
-        if (
-            not math.isfinite(example.outcome)
-            or not 0.0 <= example.outcome <= 1.0
-        ):
-            raise ValueError("training outcomes must be finite and in [0, 1]")
-    if rng is None:
-        rng = random.Random()
-    order = list(range(len(examples)))
-    final_loss = 0.0
-    for _ in range(epochs):
-        rng.shuffle(order)
-        epoch_loss = 0.0
-        batches = 0
-        for start in range(0, len(order), batch_size):
-            batch = [
-                examples[index]
-                for index in order[start : start + batch_size]
-            ]
-            epoch_loss += _batch_step(
-                model,
-                batch,
-                learning_rate=learning_rate,
-                l2=l2,
-                optimizer=optimizer,
-            )
-            batches += 1
-        final_loss = epoch_loss / batches
-    return final_loss
-
-
-def train(
-    *,
-    generations: int = 20,
-    games_per_generation: int = 30,
-    epochs: int = 1,
-    hidden_dim: int = DEFAULT_HIDDEN_DIM,
-    learning_rate: float = 0.003,
-    epsilon_start: float = 0.35,
-    epsilon_end: float = 0.10,
-    td_lambda: float = 0.9,
-    win_delay_penalty: float = DEFAULT_WIN_DELAY_PENALTY,
-    batch_size: int = 32,
-    l2: float = 1e-4,
-    replay_size: int = 20000,
-    replay_sample: int = 2000,
-    optimizer: str = "adam",
-    mirror: bool = True,
-    seed: int | None = 42,
-    model_path: str | Path | None = None,
-    model: ValueNetwork | None = None,
-    checkpoint_dir: str | Path | None = None,
-    checkpoint_every: int = 0,
-    verbose: bool = False,
-) -> tuple[ValueNetwork, list[GenerationStats]]:
-    """Train a value network through self-play and return it with history.
-
-    Fresh self-play positions (and their left-right mirrors when ``mirror``
-    is true) are appended to a replay buffer capped at ``replay_size``; each
-    generation fits on a shuffled sample of at most ``replay_sample`` entries
-    from that buffer (bounded by the buffer length) with Adam by default.
-    Targets are lambda-returns with ``td_lambda`` (``1.0`` is Monte Carlo;
-    ``0.0`` is one-step TD), discounted by ``1 - win_delay_penalty`` per ply
-    so faster wins score higher.  The ``epochs`` parameter controls passes
-    over the sampled replay batch.  Adam uses decoupled weight decay
-    (AdamW); SGD adds ``l2`` to gradients.
-    If ``model`` is supplied, it is trained in place and ``hidden_dim`` is
-    ignored.  If ``model_path`` is supplied, the final weights are saved
-    there as JSON.  If ``checkpoint_dir`` is supplied, a snapshot is saved
-    there every ``checkpoint_every`` generations as
-    ``model_genNNNNNN.json``.  If ``verbose`` is true, an in-place progress
-    bar shows generations, loss, epsilon, elapsed time, and estimated time
-    remaining (or one line per generation when stdout is not a terminal).
-
-    Raises:
-        ValueError: If any option is out of range, ``optimizer`` is not
-            ``"adam"`` or ``"sgd"``, ``checkpoint_every`` is invalid, or
-            ``model`` has the wrong input width.
-        OSError: If a checkpoint directory or model file cannot be written.
-    """
-    if generations <= 0 or games_per_generation <= 0:
-        raise ValueError(
-            "generations and games_per_generation must be positive"
-        )
-    if epochs <= 0 or batch_size <= 0:
-        raise ValueError("epochs and batch_size must be positive")
-    if replay_size <= 0 or replay_sample <= 0:
-        raise ValueError("replay_size and replay_sample must be positive")
-    if optimizer not in ("adam", "sgd"):
-        raise ValueError("optimizer must be 'adam' or 'sgd'")
-    if not math.isfinite(learning_rate) or learning_rate <= 0.0:
-        raise ValueError("learning_rate must be positive and finite")
-    if not math.isfinite(l2) or l2 < 0.0:
-        raise ValueError("l2 must be non-negative and finite")
-    if not 0.0 <= epsilon_end <= epsilon_start <= 1.0:
-        raise ValueError("epsilons must satisfy 0 <= end <= start <= 1")
-    _validate_td_lambda(td_lambda)
-    _validate_win_delay_penalty(win_delay_penalty)
-    if checkpoint_every < 0:
-        raise ValueError("checkpoint_every must be non-negative")
-    if checkpoint_dir is not None and checkpoint_every == 0:
-        raise ValueError(
-            "checkpoint_every must be positive when checkpoint_dir is set"
-        )
-    if model is not None and model.input_dim != FEATURE_DIM:
-        raise ValueError(
-            f"model expects {model.input_dim} features, "
-            f"expected {FEATURE_DIM}"
-        )
-    if model is None and hidden_dim <= 0:
-        raise ValueError("hidden_dim must be positive")
-    checkpoint_path: Path | None = None
-    if checkpoint_dir is not None:
-        checkpoint_path = Path(checkpoint_dir)
-        checkpoint_path.mkdir(parents=True, exist_ok=True)
-    rng = random.Random(seed)
-    if model is None:
-        model = ValueNetwork.create(
-            hidden_dim=hidden_dim, seed=seed
-        )
-    adam = _AdamOptimizer(model) if optimizer == "adam" else None
-    buffer: list[TrainingExample] = []
-    history: list[GenerationStats] = []
-    start_time = time.monotonic()
-    stream = sys.stdout
-    use_bar = bool(getattr(stream, "isatty", lambda: False)())
-    filled_char = empty_char = ""
-    line_width = 0
-    if verbose and use_bar:
-        filled_char, empty_char = _progress_chars(stream)
-        line_width = _progress_line_width()
-    printed_frame = False
-    try:
-        for generation in range(generations):
-            span = max(1, generations - 1)
-            epsilon = epsilon_start + (
-                epsilon_end - epsilon_start
-            ) * (generation / span)
-            epsilon = min(epsilon_start, max(epsilon_end, epsilon))
-            examples: list[TrainingExample] = []
-            fresh_examples = 0
-            white_wins = 0
-            black_wins = 0
-            draws = 0
-            for _ in range(games_per_generation):
-                game = self_play_game(
-                    model,
-                    rng=rng,
-                    epsilon=epsilon,
-                    td_lambda=td_lambda,
-                    win_delay_penalty=win_delay_penalty,
-                )
-                examples.extend(game.examples)
-                fresh_examples += len(game.examples)
-                if game.winner is None:
-                    draws += 1
-                elif game.winner:
-                    white_wins += 1
-                else:
-                    black_wins += 1
-            if mirror:
-                examples = examples + [
-                    TrainingExample(
-                        _mirror_features(example.features),
-                        example.outcome,
-                    )
-                    for example in examples
-                ]
-            buffer.extend(examples)
-            if len(buffer) > replay_size:
-                del buffer[: len(buffer) - replay_size]
-            sample = rng.sample(buffer, min(len(buffer), replay_sample))
-            loss = fit(
-                model,
-                sample,
-                epochs=epochs,
-                batch_size=batch_size,
-                learning_rate=learning_rate,
-                l2=l2,
-                rng=rng,
-                optimizer=adam,
-            )
-            stats = GenerationStats(
-                generation=generation + 1,
-                games=games_per_generation,
-                examples=fresh_examples,
-                loss=loss,
-                epsilon=epsilon,
-                white_wins=white_wins,
-                black_wins=black_wins,
-                draws=draws,
-            )
-            history.append(stats)
-            if (
-                checkpoint_path is not None
-                and stats.generation % checkpoint_every == 0
-            ):
-                model.save(
-                    checkpoint_path
-                    / f"model_gen{stats.generation:06d}.json"
-                )
-            if verbose:
-                elapsed = time.monotonic() - start_time
-                remaining = (
-                    elapsed
-                    / stats.generation
-                    * (generations - stats.generation)
-                )
-                if use_bar:
-                    bar = _render_progress_bar(
-                        stats,
-                        generations,
-                        elapsed,
-                        remaining,
-                        filled_char=filled_char,
-                        empty_char=empty_char,
-                    ).ljust(line_width)[:line_width]
-                    print(f"\r{bar}", end="", flush=True)
-                    printed_frame = True
-                else:
-                    print(
-                        f"gen {stats.generation}/{generations}: "
-                        f"examples={stats.examples} "
-                        f"loss={stats.loss:.4f} "
-                        f"W/B/D={stats.white_wins}/{stats.black_wins}/"
-                        f"{stats.draws} "
-                        f"epsilon={stats.epsilon:.2f}",
-                        flush=True,
-                    )
-    finally:
-        if verbose and use_bar and printed_frame:
-            print(flush=True)
-    if model_path is not None:
-        model.save(model_path)
-    return model, history
-
-
-def _progress_line_width() -> int:
-    """Return a progress-bar line width that fits the terminal."""
-    columns = shutil.get_terminal_size((80, 24)).columns
-    return max(1, min(_PROGRESS_LINE_WIDTH, columns - 1))
-
-
-def _format_duration(seconds: float) -> str:
-    """Return seconds as M:SS or H:MM:SS; negative values clamp to 0:00."""
-    total_seconds = max(0, int(seconds))
-    minutes, secs = divmod(total_seconds, 60)
-    hours, minutes = divmod(minutes, 60)
-    if hours:
-        return f"{hours}:{minutes:02d}:{secs:02d}"
-    return f"{minutes}:{secs:02d}"
-
-
-def _progress_chars(stream: object) -> tuple[str, str]:
-    """Return progress-bar characters that ``stream``'s encoding supports."""
-    encoding = getattr(stream, "encoding", None)
-    if not encoding:
-        return "#", "-"
-    try:
-        "█░".encode(encoding)
-    except (LookupError, UnicodeEncodeError):
-        return "#", "-"
-    return "█", "░"
-
-
-def _render_progress_bar(
-    stats: GenerationStats,
-    total: int,
-    elapsed: float,
-    remaining: float,
-    *,
-    width: int = 20,
-    filled_char: str = "█",
-    empty_char: str = "░",
-) -> str:
-    """Render one progress-bar frame for ``stats`` out of ``total`` (> 0)."""
-    if total <= 0 or width < 0:
-        raise ValueError("total must be positive and width non-negative")
-    fraction = stats.generation / total
-    filled = min(width, max(0, int(width * fraction)))
-    bar = filled_char * filled + empty_char * (width - filled)
-    return (
-        f"[{bar}] {stats.generation}/{total} "
-        f"{100.0 * fraction:5.1f}% loss={stats.loss:7.4f} "
-        f"eps={stats.epsilon:.2f} "
-        f"{_format_duration(elapsed)}<{_format_duration(remaining)}"
-    )
-
-
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Pawn Race self-play value network"
-    )
+    parser = argparse.ArgumentParser(description="Pawn Race AI gameplay")
     subparsers = parser.add_subparsers(dest="command", required=True)
-
-    train_parser = subparsers.add_parser(
-        "train", help="train a model through self-play"
-    )
-    train_parser.add_argument("--generations", type=int, default=20)
-    train_parser.add_argument("--games", type=int, default=30)
-    train_parser.add_argument("--epochs", type=int, default=1)
-    train_parser.add_argument(
-        "--hidden-dim", type=int, default=DEFAULT_HIDDEN_DIM
-    )
-    train_parser.add_argument(
-        "--learning-rate", type=float, default=0.003
-    )
-    train_parser.add_argument("--td-lambda", type=float, default=0.9)
-    train_parser.add_argument(
-        "--win-delay-penalty",
-        type=float,
-        default=DEFAULT_WIN_DELAY_PENALTY,
-    )
-    train_parser.add_argument("--seed", type=int, default=42)
-    train_parser.add_argument(
-        "--checkpoint-dir",
-        type=Path,
-        default=None,
-        help="directory for periodic model checkpoints",
-    )
-    train_parser.add_argument(
-        "--checkpoint-every",
-        type=int,
-        default=0,
-        help=(
-            "save a checkpoint every N generations "
-            "(requires --checkpoint-dir)"
-        ),
-    )
-    train_parser.add_argument(
-        "--model", type=Path, default=DEFAULT_MODEL_PATH
-    )
-
     play_parser = subparsers.add_parser(
         "play", help="play one protocol game using a saved model"
     )
@@ -2004,47 +2509,57 @@ def _build_parser() -> argparse.ArgumentParser:
     play_parser.add_argument(
         "--model", type=Path, default=DEFAULT_MODEL_PATH
     )
+    play_parser.add_argument(
+        "--time-limit",
+        type=float,
+        default=DEFAULT_MOVE_TIME_LIMIT,
+        help="per-move search time budget in seconds",
+    )
+    play_parser.add_argument(
+        "--no-ponder",
+        action="store_true",
+        help="disable background pondering on the opponent's turn",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Command-line entry point for training and protocol play."""
+    """Command-line entry point for protocol gameplay."""
     parser = _build_parser()
     args = parser.parse_args(argv)
-    if args.command == "train":
-        try:
-            model, _ = train(
-                generations=args.generations,
-                games_per_generation=args.games,
-                epochs=args.epochs,
-                hidden_dim=args.hidden_dim,
-                learning_rate=args.learning_rate,
-                td_lambda=args.td_lambda,
-                win_delay_penalty=args.win_delay_penalty,
-                seed=args.seed,
-                model_path=args.model,
-                checkpoint_dir=args.checkpoint_dir,
-                checkpoint_every=args.checkpoint_every,
-                verbose=True,
-            )
-            size = Path(args.model).stat().st_size
-        except (OSError, ValueError) as exc:
-            print(f"ai: {exc}", file=sys.stderr)
-            return 1
-        print(f"saved {args.model} ({size} bytes, {model.input_dim} inputs)")
-        return 0
+    chooser: _GameChooser | None = None
     try:
         model = ValueNetwork.load(args.model)
+        chooser = make_chooser(
+            model,
+            time_limit=args.time_limit,
+            ponder=not args.no_ponder,
+        )
+        gap_chooser = make_gap_chooser(model)
+
+        def pondering_gap_chooser() -> str:
+            choice = gap_chooser()
+            if chooser is not None and len(choice) == 2:
+                try:
+                    state = pr.initial_position(choice[0], choice[1])
+                except ValueError:
+                    return choice
+                chooser.start_pondering(state)
+            return choice
+
         pr.play_game(
             args.colour,
             sys.stdin,
             sys.stdout,
-            chooser=make_chooser(model),
-            gap_chooser=make_gap_chooser(model),
+            chooser=chooser,
+            gap_chooser=pondering_gap_chooser,
         )
     except (OSError, ValueError) as exc:
         print(f"ai: {exc}", file=sys.stderr)
         return 1
+    finally:
+        if chooser is not None:
+            chooser.close()
     return 0
 
 

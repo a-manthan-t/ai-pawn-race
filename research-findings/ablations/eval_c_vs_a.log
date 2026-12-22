@@ -1,0 +1,1 @@
+d6 p=0.02 exact c_replay_long vs a_softmax (128g): 69-59 (53.9%, CI [45.3, 62.3]) [40.1s]

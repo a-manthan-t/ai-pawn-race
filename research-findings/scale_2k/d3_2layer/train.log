@@ -1,0 +1,2 @@
+Starting 2-layer training via train.train(): run=d3_2layer, gens=2000, games/gen=40, depth=3, hidden=32, threads=2, tt_size=524288
+DONE d3_2layer: wall=230.83s final_loss=0.4222 total_examples=1926545

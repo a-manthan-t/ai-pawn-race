@@ -1,0 +1,24 @@
+{
+  "run_name": "c_replay_long",
+  "arch": "1layer_77_32_1",
+  "search_depth": 3,
+  "generations": 1500,
+  "games_per_generation": 40,
+  "total_games": 60000,
+  "total_examples_fresh": 1575927,
+  "total_examples_with_mirror": 3151854,
+  "wall_seconds": 306.08690316700086,
+  "final_loss": 0.3571125090293139,
+  "last_50_mean_loss": 0.35559572832462977,
+  "white_wins": 33621,
+  "black_wins": 26379,
+  "draws": 0,
+  "numba_threads": 2,
+  "model_path": "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/c_replay_long/model.json",
+  "checkpoints_dir": "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/c_replay_long/checkpoints",
+  "checkpoints": [
+    "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/c_replay_long/checkpoints/model_gen000500.json",
+    "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/c_replay_long/checkpoints/model_gen001000.json",
+    "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/c_replay_long/checkpoints/model_gen001500.json"
+  ]
+}

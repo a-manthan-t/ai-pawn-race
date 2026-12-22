@@ -1,0 +1,13 @@
+Starting 1-layer training: gens=50, games/gen=40, depth=6, hidden=32, threads=2, tt_size=524288
+gen    1/50: examples=1115 loss=0.4000 W/B/D=23/17/0 eps=0.050 temp=0.080 lr=0.00050 elapsed=22.6s eta=1106.6s
+gen    5/50: examples=1041 loss=0.3911 W/B/D=27/13/0 eps=0.050 temp=0.075 lr=0.00049 elapsed=59.7s eta=537.1s
+gen   10/50: examples=1086 loss=0.4006 W/B/D=22/18/0 eps=0.050 temp=0.068 lr=0.00047 elapsed=102.5s eta=410.1s
+gen   15/50: examples=1043 loss=0.3861 W/B/D=21/19/0 eps=0.050 temp=0.061 lr=0.00042 elapsed=146.6s eta=342.1s
+gen   20/50: examples=1069 loss=0.3857 W/B/D=19/21/0 eps=0.050 temp=0.055 lr=0.00037 elapsed=184.1s eta=276.2s
+gen   25/50: examples=1073 loss=0.3933 W/B/D=23/17/0 eps=0.050 temp=0.048 lr=0.00031 elapsed=229.6s eta=229.6s
+gen   30/50: examples=1073 loss=0.4284 W/B/D=17/23/0 eps=0.050 temp=0.042 lr=0.00024 elapsed=273.8s eta=182.5s
+gen   35/50: examples=1057 loss=0.4253 W/B/D=23/17/0 eps=0.050 temp=0.035 lr=0.00019 elapsed=312.6s eta=134.0s
+gen   40/50: examples=1032 loss=0.4322 W/B/D=26/14/0 eps=0.050 temp=0.028 lr=0.00014 elapsed=346.0s eta=86.5s
+gen   45/50: examples=1067 loss=0.4142 W/B/D=25/15/0 eps=0.050 temp=0.022 lr=0.00011 elapsed=378.1s eta=42.0s
+gen   50/50: examples=1095 loss=0.4292 W/B/D=21/19/0 eps=0.050 temp=0.015 lr=0.00010 elapsed=409.6s eta=0.0s
+DONE d_d6_polish: wall=409.62s final_loss=0.4292 total_examples=53209

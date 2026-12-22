@@ -1,0 +1,23 @@
+Starting 1-layer training: gens=2000, games/gen=40, depth=3, hidden=32, threads=2, tt_size=524288
+gen    1/2000: examples= 973 loss=0.6561 W/B/D=25/15/0 eps=0.350 lr=0.00500 elapsed=12.0s eta=23997.4s
+gen  100/2000: examples= 929 loss=0.5364 W/B/D=17/23/0 eps=0.335 lr=0.00497 elapsed=19.7s eta=374.3s
+gen  200/2000: examples=1009 loss=0.5481 W/B/D=23/17/0 eps=0.320 lr=0.00489 elapsed=26.7s eta=240.7s
+gen  300/2000: examples= 979 loss=0.5413 W/B/D=23/17/0 eps=0.305 lr=0.00475 elapsed=33.9s eta=192.2s
+gen  400/2000: examples=1005 loss=0.5318 W/B/D=25/15/0 eps=0.290 lr=0.00455 elapsed=41.0s eta=163.9s
+gen  500/2000: examples= 973 loss=0.5303 W/B/D=17/23/0 eps=0.275 lr=0.00431 elapsed=48.8s eta=146.5s
+gen  600/2000: examples= 928 loss=0.5373 W/B/D=26/14/0 eps=0.260 lr=0.00403 elapsed=55.7s eta=129.9s
+gen  700/2000: examples= 963 loss=0.5583 W/B/D=17/23/0 eps=0.245 lr=0.00372 elapsed=63.2s eta=117.3s
+gen  800/2000: examples= 969 loss=0.5014 W/B/D=27/13/0 eps=0.230 lr=0.00338 elapsed=71.7s eta=107.5s
+gen  900/2000: examples= 912 loss=0.4984 W/B/D=28/12/0 eps=0.215 lr=0.00302 elapsed=79.8s eta=97.6s
+gen 1000/2000: examples= 883 loss=0.5063 W/B/D=27/13/0 eps=0.200 lr=0.00265 elapsed=87.4s eta=87.4s
+gen 1100/2000: examples= 893 loss=0.4972 W/B/D=23/17/0 eps=0.185 lr=0.00228 elapsed=94.7s eta=77.5s
+gen 1200/2000: examples= 942 loss=0.4655 W/B/D=24/16/0 eps=0.170 lr=0.00193 elapsed=102.2s eta=68.2s
+gen 1300/2000: examples= 916 loss=0.4890 W/B/D=20/20/0 eps=0.155 lr=0.00158 elapsed=109.9s eta=59.2s
+gen 1400/2000: examples= 948 loss=0.4768 W/B/D=24/16/0 eps=0.140 lr=0.00127 elapsed=117.8s eta=50.5s
+gen 1500/2000: examples= 939 loss=0.4757 W/B/D=19/21/0 eps=0.125 lr=0.00099 elapsed=126.0s eta=42.0s
+gen 1600/2000: examples=1002 loss=0.4737 W/B/D=28/12/0 eps=0.110 lr=0.00075 elapsed=134.3s eta=33.6s
+gen 1700/2000: examples= 913 loss=0.4701 W/B/D=27/13/0 eps=0.095 lr=0.00056 elapsed=142.8s eta=25.2s
+gen 1800/2000: examples= 999 loss=0.4530 W/B/D=17/23/0 eps=0.080 lr=0.00042 elapsed=151.3s eta=16.8s
+gen 1900/2000: examples= 952 loss=0.4421 W/B/D=20/20/0 eps=0.065 lr=0.00033 elapsed=160.1s eta=8.4s
+gen 2000/2000: examples=1031 loss=0.4282 W/B/D=25/15/0 eps=0.050 lr=0.00030 elapsed=168.8s eta=0.0s
+DONE d3_1layer: wall=168.79s final_loss=0.4282 total_examples=1901688

@@ -1,0 +1,23 @@
+{
+  "run_name": "d_d6_polish",
+  "arch": "1layer_77_32_1",
+  "search_depth": 6,
+  "generations": 50,
+  "games_per_generation": 40,
+  "total_games": 2000,
+  "total_examples_fresh": 53209,
+  "total_examples_with_mirror": 106418,
+  "wall_seconds": 409.62144937500125,
+  "final_loss": 0.4292013179073292,
+  "last_50_mean_loss": 0.40918610323455945,
+  "white_wins": 1121,
+  "black_wins": 879,
+  "draws": 0,
+  "numba_threads": 2,
+  "model_path": "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/d_d6_polish/model.json",
+  "checkpoints_dir": "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/d_d6_polish/checkpoints",
+  "checkpoints": [
+    "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/d_d6_polish/checkpoints/model_gen000025.json",
+    "/Users/manthan/Desktop/ai-pawn-race/research-findings/ablations/d_d6_polish/checkpoints/model_gen000050.json"
+  ]
+}

@@ -1,4 +1,4 @@
-"""Tests for the Pawn Race self-play value network in ``ai.py``."""
+"""Tests for the Pawn Race value-network engine in ``ai.py``."""
 
 from __future__ import annotations
 
@@ -7,38 +7,17 @@ import inspect
 import io
 import json
 import math
-import os
 import random
 import tempfile
+import threading
+import time
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
 from unittest import mock
 
 import ai
 import pawnrace as pr
-
-
-class _TtyBuffer(io.StringIO):
-    encoding = "utf-8"
-
-    def isatty(self) -> bool:
-        return True
-
-
-class _AsciiTtyBuffer(_TtyBuffer):
-    encoding = "ascii"
-
-
-class _PlainTtyBuffer(_TtyBuffer):
-    encoding = None  # type: ignore[assignment]
-
-
-def _terminal(width: int = 80):
-    return mock.patch.object(
-        ai.shutil,
-        "get_terminal_size",
-        return_value=os.terminal_size((width, 24)),
-    )
 
 
 class FeatureAndModelTest(unittest.TestCase):
@@ -103,18 +82,18 @@ class FeatureAndModelTest(unittest.TestCase):
             self.fail("e4 should be legal")
         child = pr.make_child(us, them, ep, move)
         child_features = ai.position_features(*child)
-        self.assertEqual(child_features[44], 1.0)
-        # No White pawn attacks d3, so no en passant capture is available.
+        # No White pawn attacks d3, so the uncapturable EP target is cleared.
+        self.assertEqual(child_features[44], 0.0)
         self.assertEqual(child_features[55], 0.0)
 
         # A White e5 pawn can capture en passant on d6 after Black d7-d5.
         ep_state = (1 << 36, 1 << 35, 1 << 43)
         self.assertEqual(ai.position_features(*ep_state)[55], 1.0)
-        # With the en passant target on c6, e5 cannot capture and only the
-        # generic en passant indicator changes.
+        self.assertEqual(ai.position_features(*ep_state)[44], 1.0)
+        # With the en passant target on c6, e5 cannot capture.
         no_capture = ai.position_features(1 << 36, 1 << 35, 1 << 42)
         self.assertEqual(no_capture[55], 0.0)
-        self.assertEqual(no_capture[44], 1.0)
+        self.assertEqual(no_capture[44], 0.0)
 
     def test_tactical_feature_semantics(self) -> None:
         initial = ai.position_features(*pr.initial_position("g", "c"))
@@ -207,58 +186,223 @@ class FeatureAndModelTest(unittest.TestCase):
         no_ep = ai.position_features(1 << 33, 1 << 32, 0)
         self.assertEqual(no_ep[55], 0.0)
 
-    def test_mirror_features_is_involution_and_matches_mirrored_gaps(
-        self,
-    ) -> None:
-        state = pr.initial_position("a", "c")
+    def test_one_layer_model_roundtrip_and_packed_parity(self) -> None:
+        model = ai.OneLayerValueNetwork.create(hidden_dim=8, seed=201)
+        state = pr.initial_position("c", "f")
         features = ai.position_features(*state)
-        mirrored = ai._mirror_features(features)
-        self.assertEqual(len(mirrored), ai.FEATURE_DIM)
-        self.assertEqual(ai._mirror_features(mirrored), features)
-        expected = ai.position_features(*pr.initial_position("h", "f"))
-        for got, want in zip(mirrored, expected, strict=True):
-            self.assertAlmostEqual(got, want, delta=1e-12)
+        packed = model._pack_inference()
+        self.assertTrue(ai.packed_inference_ok(model))
+        self.assertAlmostEqual(
+            model._predict_packed(features, packed),
+            model.predict(features),
+            places=14,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model_v2.json"
+            model.save(path)
+            self.assertLess(path.stat().st_size, 1_000_000)
+            loaded = ai.ValueNetwork.load(path)
+        self.assertIsInstance(loaded, ai.OneLayerValueNetwork)
+        self.assertEqual(loaded.input_dim, ai.FEATURE_DIM)
+        self.assertEqual(loaded.hidden_dim, 8)
+        self.assertAlmostEqual(
+            loaded.predict(features), model.predict(features), delta=1e-12
+        )
+        self.assertAlmostEqual(
+            ai.evaluate_position(loaded, *state),
+            ai.evaluate_position(model, *state),
+            delta=1e-12,
+        )
+        # A v2 dict with malformed fields is still rejected.
+        for layers in (2, True, 1.0, "1"):
+            with self.subTest(layers=layers):
+                bad = model.to_dict()
+                bad["layers"] = layers
+                with self.assertRaises(ValueError):
+                    ai.ValueNetwork.from_dict(bad)
 
-    def test_mirror_features_matches_reflected_midgame_positions(self) -> None:
-        def mirror_bits(board: int) -> int:
-            result = 0
-            for rank in range(8):
-                byte = (board >> (8 * rank)) & 0xFF
-                reversed_byte = int(f"{byte:08b}"[::-1], 2)
-                result |= reversed_byte << (8 * rank)
-            return result
+    def test_choose_move_respects_time_limit_and_stop_event(self) -> None:
+        model = ai.ValueNetwork.load(
+            Path(ai.__file__).with_name("ai_model.json")
+        )
+        state = pr.initial_position("a", "a")
+        moves = pr.generate_moves(*state)
+        start = time.monotonic()
+        move = ai.choose_move(
+            model,
+            *state,
+            search_depth=12,
+            win_delay_penalty=0.02,
+            exact_endgame=True,
+            time_limit=0.05,
+        )
+        self.assertLess(time.monotonic() - start, 0.5)
+        self.assertIn(move, moves)
+        stop = threading.Event()
+        stop.set()
+        start = time.monotonic()
+        move = ai.choose_move(
+            model, *state, search_depth=6, stop_event=stop
+        )
+        self.assertLess(time.monotonic() - start, 0.5)
+        self.assertIn(move, moves)
+        # The exact endgame branch also honors cancellation.
+        exact_state = ((1 << 40) | (1 << 15), 1 << 50, 0)
+        exact_moves = pr.generate_moves(*exact_state)
+        start = time.monotonic()
+        move = ai.choose_move(
+            model,
+            *exact_state,
+            search_depth=2,
+            exact_endgame=True,
+            stop_event=stop,
+        )
+        self.assertLess(time.monotonic() - start, 0.5)
+        self.assertIn(move, exact_moves)
+        for bad in (0.0, -1.0, float("nan"), float("inf"), True, "1"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    ai.choose_move(
+                        model,
+                        *state,
+                        time_limit=bad,  # type: ignore[arg-type]
+                    )
 
-        rng = random.Random(77)
-        checked = 0
-        for _ in range(16):
-            state = pr.initial_position(
-                rng.choice(pr.FILES), rng.choice(pr.FILES)
-            )
-            for _ in range(rng.randrange(1, 26)):
-                moves = pr.generate_moves(*state)
-                if not moves:
-                    break
-                move = rng.choice(moves)
-                if move[1] & pr.RANK_8:
-                    break
-                state = pr.make_child(*state, move)
-                us, them, ep = state
-                expected = ai._mirror_features(
-                    ai.position_features(us, them, ep)
-                )
-                reflected = ai.position_features(
-                    mirror_bits(us), mirror_bits(them), mirror_bits(ep)
-                )
-                for got, want in zip(expected, reflected, strict=True):
-                    self.assertAlmostEqual(got, want, delta=1e-12)
-                checked += 1
-        self.assertGreater(checked, 50)
+    def test_make_chooser_reuses_tables_and_pondering_stops(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=2, seed=203)
+        state = pr.initial_position("a", "a")
+        move = pr.generate_moves(*state)[0]
+        chooser = ai.make_chooser(
+            model,
+            search_depth=2,
+            time_limit=0.5,
+            ponder=True,
+            ponder_max_depth=2,
+        )
+        self.addCleanup(chooser.close)
+        calls: list[dict[str, object]] = []
+        ponder_started = threading.Event()
+
+        def fake_choose_move(
+            model_arg: object,
+            us: int,
+            them: int,
+            ep: int,
+            **kwargs: object,
+        ) -> pr.Move:
+            calls.append(kwargs)
+            stop_event = kwargs.get("stop_event")
+            if stop_event is not None:
+                ponder_started.set()
+                self.assertTrue(stop_event.wait(2.0))
+                raise ai._SearchAborted
+            return move
+
+        with mock.patch.object(
+            ai, "choose_move", side_effect=fake_choose_move
+        ):
+            self.assertEqual(chooser(*state), move)
+            self.assertTrue(ponder_started.wait(2.0))
+            tt = chooser.tt
+            hints = chooser.hints
+            memo = chooser.memo
+            tt[(1, 2, 3, 1, 1.0, True)] = (0, 0.5, None)
+            self.assertEqual(chooser(*state), move)
+        main_calls = [
+            kwargs
+            for kwargs in calls
+            if kwargs.get("stop_event") is None
+        ]
+        self.assertEqual(len(main_calls), 2)
+        self.assertIs(main_calls[0]["tt"], tt)
+        self.assertIs(main_calls[1]["tt"], tt)
+        self.assertIs(main_calls[0]["hints"], hints)
+        self.assertIs(main_calls[0]["memo"], memo)
+        self.assertIn((1, 2, 3, 1, 1.0, True), chooser.tt)
+        self.assertTrue(any(kwargs.get("stop_event") is not None for kwargs in calls))
+        chooser.close()
+        self.assertEqual(chooser._thread, None)
+
+    def test_tt_key_separates_unstoppable_setting(self) -> None:
+        model = ai.ValueNetwork(
+            input_dim=ai.FEATURE_DIM,
+            hidden_dim=1,
+            hidden_weights=[[0.0] * ai.FEATURE_DIM],
+            hidden_bias=[0.0],
+            hidden2_weights=[[0.0]],
+            hidden2_bias=[0.0],
+            output_weights=[0.0],
+            output_bias=0.0,
+        )
+        state = (1 << 8, 1 << 47, 0)
+        tt: ai._TTTable = {}
+        first = ai._search_value(
+            model,
+            *state,
+            2,
+            0.0,
+            1.0,
+            tt=tt,
+            discount=1.0,
+            use_unstoppable=False,
+        )
+        self.assertAlmostEqual(first, 0.5, delta=1e-12)
+        reused = ai._search_value(
+            model,
+            *state,
+            2,
+            0.0,
+            1.0,
+            tt=tt,
+            discount=1.0,
+            use_unstoppable=True,
+        )
+        fresh = ai._search_value(
+            model,
+            *state,
+            2,
+            0.0,
+            1.0,
+            discount=1.0,
+            use_unstoppable=True,
+        )
+        self.assertEqual(reused, fresh)
+        self.assertGreater(reused, 0.99)
+
+    def test_proven_unstoppable_win_is_below_exact_one(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=2, seed=204)
+        state = (1 << 8, 1 << 47, 0)
+        value = ai._search_core(
+            model,
+            model._pack_inference(),
+            *state,
+            2,
+            0.0,
+            1.0,
+            None,
+            1.0,
+            None,
+            True,
+            None,
+            use_unstoppable=True,
+        )
+        self.assertLess(value, 1.0)
+        self.assertEqual(value, math.nextafter(1.0, 0.0))
 
     def test_create_rejects_bad_dimensions(self) -> None:
-        with self.assertRaises(ValueError):
-            ai.ValueNetwork.create(input_dim=0)
-        with self.assertRaises(ValueError):
-            ai.ValueNetwork.create(hidden_dim=0)
+        for kwargs in (
+            {"input_dim": 0},
+            {"hidden_dim": 0},
+            {"input_dim": 1.5},
+            {"hidden_dim": None},
+            {"input_dim": 10**400},
+            {"hidden_dim": 10**400},
+            {"input_dim": 10**12},
+            {"hidden_dim": 10**12},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    ai.ValueNetwork.create(**kwargs)  # type: ignore[arg-type]
 
     def test_predict_and_evaluate_bounds(self) -> None:
         model = ai.ValueNetwork.create(seed=1)
@@ -314,20 +458,112 @@ class FeatureAndModelTest(unittest.TestCase):
         self.assertLess(b7_score, plain)
         self.assertGreater(b7_score, 0.9)
 
-    def test_ordered_moves_prioritises_promotions_captures_advancement(
-        self,
-    ) -> None:
-        promotion = (1 << 48, 1 << 56, pr.QUIET)
-        capture = (1 << 9, 1 << 18, pr.CAPTURE)
-        advanced_quiet = (1 << 33, 1 << 41, pr.QUIET)
-        shallow_quiet = (1 << 9, 1 << 17, pr.QUIET)
-        ordered = ai._ordered_moves(
-            [shallow_quiet, capture, advanced_quiet, promotion]
-        )
+    def test_gen_ordered_matches_generate_moves_and_order(self) -> None:
+        rng = random.Random(134)
+        for _ in range(40):
+            state = pr.initial_position(
+                rng.choice(pr.FILES), rng.choice(pr.FILES)
+            )
+            for _ in range(rng.randrange(0, 15)):
+                moves = pr.generate_moves(*state)
+                ordered = ai._gen_ordered(*state)
+                self.assertEqual(len(ordered), len(moves))
+                self.assertEqual(set(ordered), set(moves))
+                if not moves:
+                    break
+                state = pr.make_child(*state, rng.choice(moves))
+        state = ((1 << 48) | (1 << 9), (1 << 16) | (1 << 10), 0)
+        ordered = ai._gen_ordered(*state)
+        self.assertTrue(ordered[0][1] & pr.RANK_8)
         self.assertEqual(
-            ordered,
-            [promotion, capture, advanced_quiet, shallow_quiet],
+            [pr.format_move(m, by_white=True) for m in ordered[:2]],
+            ["a8", "bxa3"],
         )
+
+    def test_tt_empty_window_and_rng_ties(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=2, seed=136)
+        state = ((1 << 48) | (1 << 9), (1 << 16) | (1 << 10), 0)
+        for discount in (1.0, 0.98, 0.9):
+            tt: ai._TTTable = {}
+            ai._search_value(
+                model, *state, 2, 0.0, 0.0, None, discount, tt
+            )
+            full = ai._search_value(
+                model, *state, 2, 0.0, 1.0, None, discount, tt
+            )
+            plain = ai._search_value(
+                model, *state, 2, 0.0, 1.0, None, discount
+            )
+            self.assertAlmostEqual(full, plain, places=12)
+        zero = ai.ValueNetwork.create(hidden_dim=1, seed=137)
+        zero.hidden_weights = [[0.0] * ai.FEATURE_DIM]
+        zero.hidden_bias = [0.0]
+        zero.output_weights = [0.0]
+        zero.output_bias = 0.0
+        initial = pr.initial_position("a", "a")
+        moves = {
+            pr.format_move(
+                ai.choose_move(
+                    zero,
+                    *initial,
+                    rng=random.Random(seed),
+                    search_depth=2,
+                    win_delay_penalty=0.0,
+                ),
+                by_white=True,
+            )
+            for seed in range(12)
+        }
+        self.assertGreater(len(moves), 1)
+
+    def test_search_tt_pvs_and_no_discount_agree(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=4, seed=135)
+        states = [
+            pr.initial_position("c", "f"),
+            ((1 << 48) | (1 << 9), (1 << 16) | (1 << 10), 0),
+        ]
+        windows = ((0.0, 1.0), (0.0, 0.005), (0.99, 1.0))
+        for state in states:
+            for discount in (1.0, 0.98, 0.9):
+                for depth in (2, 3):
+                    for alpha, beta in windows:
+                        plain = ai._search_value(
+                            model,
+                            *state,
+                            depth,
+                            alpha,
+                            beta,
+                            None,
+                            discount,
+                            None,
+                            False,
+                        )
+                        pvs = ai._search_value(
+                            model,
+                            *state,
+                            depth,
+                            alpha,
+                            beta,
+                            {},
+                            discount,
+                            {},
+                            True,
+                            {},
+                        )
+                        self.assertAlmostEqual(plain, pvs, places=12)
+
+    def test_race_min_and_passed_min_distinguish_clear_file(self) -> None:
+        # White pawn on a2 has a clear a-file (distance 5 with double push),
+        # Black pawn on b6 has a clear b-file (distance 5). Neither is passed
+        # because each blocks the other's adjacent file ahead.
+        features = ai.position_features(1 << 8, 1 << 41, 0)
+        self.assertAlmostEqual(features[64], 5.0 / 7.0)  # own_race_min
+        self.assertAlmostEqual(features[65], 5.0 / 7.0)  # opp_race_min
+        self.assertAlmostEqual(features[66], 0.0)  # opp - own clear-file
+        self.assertEqual(features[67], 0.0)  # own_wins_race uses passed race
+        self.assertAlmostEqual(features[68], 8.0 / 7.0)  # own_passed_min
+        self.assertAlmostEqual(features[69], 8.0 / 7.0)  # opp_passed_min
+        self.assertAlmostEqual(features[70], 0.0)  # opp - own passed
 
     def test_choose_move_search_finds_forced_win(self) -> None:
         model = ai.ValueNetwork.create(hidden_dim=2, seed=61)
@@ -393,7 +629,6 @@ class FeatureAndModelTest(unittest.TestCase):
                 return 0.0
             if them == 0:
                 return 1.0
-            ep = ai._canonical_ep(us, them, ep)
             if depth <= 0:
                 return leaf_value(model, us, them, ep)
             best = 0.0
@@ -418,7 +653,6 @@ class FeatureAndModelTest(unittest.TestCase):
             depth: int,
         ) -> tuple[float, list[pr.Move]]:
             us, them, ep = state
-            ep = ai._canonical_ep(us, them, ep)
             best = -1.0
             best_moves: list[pr.Move] = []
             for move in pr.generate_moves(us, them, ep):
@@ -458,35 +692,45 @@ class FeatureAndModelTest(unittest.TestCase):
         for state in positions:
             for depth in (1, 2, 3):
                 self.assertAlmostEqual(
-                    ai._search_value(model, *state, depth, 0.0, 1.0),
+                    ai._search_value(
+                        model,
+                        *state,
+                        depth,
+                        0.0,
+                        1.0,
+                        use_unstoppable=False,
+                    ),
                     oracle(model, *state, depth),
                     delta=1e-12,
                 )
-            for depth in (2, 3):
-                best, best_moves = oracle_moves(model, state, depth)
-                deterministic = ai.choose_move(
-                    model,
-                    *state,
-                    search_depth=depth,
-                    win_delay_penalty=0.0,
-                )
-                self.assertIn(deterministic, best_moves)
-                for seed in range(4):
-                    tied = ai.choose_move(
+            with mock.patch.object(
+                ai, "_unstoppable_win_plies", return_value=0
+            ):
+                for depth in (2, 3):
+                    best, best_moves = oracle_moves(model, state, depth)
+                    deterministic = ai.choose_move(
                         model,
                         *state,
-                        rng=random.Random(seed),
                         search_depth=depth,
                         win_delay_penalty=0.0,
                     )
-                    self.assertIn(tied, best_moves)
-                self.assertAlmostEqual(
-                    ai._search_move_value(
-                        model, *state, deterministic, depth
-                    ),
-                    best,
-                    delta=1e-12,
-                )
+                    self.assertIn(deterministic, best_moves)
+                    for seed in range(4):
+                        tied = ai.choose_move(
+                            model,
+                            *state,
+                            rng=random.Random(seed),
+                            search_depth=depth,
+                            win_delay_penalty=0.0,
+                        )
+                        self.assertIn(tied, best_moves)
+                    self.assertAlmostEqual(
+                        ai._search_move_value(
+                            model, *state, deterministic, depth
+                        ),
+                        best,
+                        delta=1e-12,
+                    )
 
     def test_search_uses_leaf_transposition_cache(self) -> None:
         model = ai.ValueNetwork.create(hidden_dim=3, seed=133)
@@ -530,37 +774,39 @@ class FeatureAndModelTest(unittest.TestCase):
                         *state,
                         search_depth=depth,  # type: ignore[arg-type]
                     )
-                with self.assertRaises(ValueError):
-                    ai.self_play_game(
-                        model,
-                        white_gap="a",
-                        black_gap="a",
-                        max_plies=1,
-                        search_depth=depth,  # type: ignore[arg-type]
-                    )
         for factory in (ai.make_chooser, ai.make_gap_chooser):
             with self.assertRaises(ValueError):
                 factory(model, search_depth=0)
         with mock.patch.object(ai, "choose_move", return_value=move) as choose:
-            chooser = ai.make_chooser(model)
+            chooser = ai.make_chooser(model, ponder=False)
             self.assertEqual(chooser(*state), move)
-        choose.assert_called_once_with(
-            model,
-            *state,
-            rng=None,
-            epsilon=0.0,
-            search_depth=ai.DEFAULT_SEARCH_DEPTH,
-            win_delay_penalty=ai.DEFAULT_WIN_DELAY_PENALTY,
+        choose.assert_called_once()
+        args, kwargs = choose.call_args
+        self.assertEqual(args, (model, *state))
+        self.assertIsNone(kwargs["rng"])
+        self.assertEqual(kwargs["epsilon"], 0.0)
+        self.assertEqual(kwargs["search_depth"], ai.DEFAULT_SEARCH_DEPTH)
+        self.assertEqual(
+            kwargs["win_delay_penalty"], ai.DEFAULT_WIN_DELAY_PENALTY
         )
-        with mock.patch.object(ai, "choose_move", return_value=move) as choose:
-            ai.self_play_game(
-                model,
-                white_gap="a",
-                black_gap="a",
-                max_plies=1,
-                search_depth=3,
+        self.assertTrue(kwargs["exact_endgame"])
+        self.assertIs(kwargs["tt"], chooser.tt)
+        self.assertIs(kwargs["hints"], chooser.hints)
+        self.assertIs(kwargs["memo"], chooser.memo)
+        self.assertGreater(kwargs["time_limit"], 0.0)
+        self.assertLessEqual(
+            kwargs["time_limit"], ai.DEFAULT_MOVE_TIME_LIMIT
+        )
+        with mock.patch.object(ai, "choose_move", return_value=move) as choose_d1:
+            chooser_d1 = ai.make_chooser(
+                model, search_depth=1, ponder=False
             )
-        self.assertEqual(choose.call_args.kwargs["search_depth"], 3)
+            self.assertEqual(chooser_d1(*state), move)
+        choose_d1.assert_called_once()
+        _, kwargs_d1 = choose_d1.call_args
+        self.assertEqual(kwargs_d1["search_depth"], 1)
+        self.assertFalse(kwargs_d1["exact_endgame"])
+        self.assertIs(kwargs_d1["tt"], chooser_d1.tt)
 
     def test_score_move_uses_opponent_perspective(self) -> None:
         model = ai.ValueNetwork.create(seed=16)
@@ -687,6 +933,7 @@ class FeatureAndModelTest(unittest.TestCase):
 
             for change in (
                 {"version": 99},
+                {"version": 1},
                 {"version": 1.0},
                 {"version": True},
                 {"version": "1"},
@@ -716,6 +963,357 @@ class FeatureAndModelTest(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "features"):
                 ai.ValueNetwork.load(path)
+
+    def test_unstoppable_passer_solver_is_sound(self) -> None:
+        self.assertEqual(ai._unstoppable_win_plies(1 << 8, 1 << 47), 9)
+        self.assertEqual(ai._unstoppable_win_plies(1 << 16, 1 << 39), 0)
+        self.assertEqual(ai._unstoppable_win_plies(1 << 32, 1 << 34), 5)
+        self.assertEqual(ai._unstoppable_win_plies(1 << 32, 1 << 40), 0)
+        self.assertEqual(ai._unstoppable_win_plies(1 << 48, 0), 1)
+
+        def exact(
+            us: int, them: int, ep: int, memo: dict[tuple[int, int, int], int]
+        ) -> int:
+            if us == 0:
+                return -1
+            ep = ai._canonical_ep(us, them, ep)
+            key = (us, them, ep)
+            cached = memo.get(key)
+            if cached is not None:
+                return cached
+            if them == 0:
+                result = 1 if pr.has_legal_move(us, them, ep) else -1
+                memo[key] = result
+                return result
+            if ai._has_immediate_win(us, them):
+                memo[key] = 1
+                return 1
+            moves = ai._gen_ordered(us, them, ep)
+            if not moves:
+                memo[key] = -1
+                return -1
+            for move in moves:
+                child = pr.make_child(us, them, ep, move)
+                if exact(*child, memo) == -1:
+                    memo[key] = 1
+                    return 1
+            memo[key] = -1
+            return -1
+
+        rng = random.Random(2026)
+        fired = 0
+        for _ in range(100):
+            us = them = 0
+            pool = list(range(8, 56))
+            rng.shuffle(pool)
+            for square in pool[: rng.randint(1, 3)]:
+                us |= 1 << square
+            for square in pool[3 : 3 + rng.randint(1, 3)]:
+                them |= 1 << square
+            if ai._unstoppable_win_plies(us, them):
+                fired += 1
+                self.assertEqual(exact(us, them, 0, {}), 1)
+        self.assertGreater(fired, 0)
+
+    def test_unstoppable_search_agrees_between_pvs_and_plain(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=4, seed=9)
+        packed = model._pack_inference()
+        rng = random.Random(7)
+        states: list[tuple[int, int, int]] = []
+        for _ in range(6):
+            us = them = 0
+            pool = list(range(8, 56))
+            rng.shuffle(pool)
+            for square in pool[: rng.randint(1, 3)]:
+                us |= 1 << square
+            for square in pool[3 : 3 + rng.randint(1, 3)]:
+                them |= 1 << square
+            states.append((us, them, 0))
+        for state in states:
+            for discount in (1.0, 0.98):
+                for depth in (2, 3):
+                    plain = ai._search_core(
+                        model,
+                        packed,
+                        *state,
+                        depth,
+                        0.0,
+                        1.0,
+                        {},
+                        discount,
+                        {},
+                        False,
+                        {},
+                        use_unstoppable=True,
+                    )
+                    pvs = ai._search_core(
+                        model,
+                        packed,
+                        *state,
+                        depth,
+                        0.0,
+                        1.0,
+                        {},
+                        discount,
+                        {},
+                        True,
+                        {},
+                        use_unstoppable=True,
+                    )
+                    self.assertAlmostEqual(plain, pvs, places=12)
+
+    def test_choose_gaps_fast_matches_canonical_mirror_average(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=4, seed=19)
+        scored = []
+        for white_gap, black_gap in ai._CANONICAL_GAP_PAIRS:
+            mirror_white = pr.FILES[7 - pr.FILES.index(white_gap)]
+            mirror_black = pr.FILES[7 - pr.FILES.index(black_gap)]
+            w1 = ai.evaluate_position(
+                model, *pr.initial_position(white_gap, black_gap)
+            )
+            w2 = ai.evaluate_position(
+                model, *pr.initial_position(mirror_white, mirror_black)
+            )
+            scored.append(((white_gap, black_gap), 1.0 - 0.5 * (w1 + w2)))
+        best_score = max(score for _, score in scored)
+        expected = next(
+            pair for pair, score in scored if score == best_score
+        )
+        self.assertEqual(
+            ai._choose_gaps_fast(model, search_depth=1), expected
+        )
+
+        all_pairs = {
+            (white_gap, black_gap)
+            for white_gap in pr.FILES
+            for black_gap in pr.FILES
+        }
+        for seed in range(10):
+            pair = ai._choose_gaps_fast(
+                model,
+                rng=random.Random(seed),
+                epsilon=1.0,
+                search_depth=1,
+            )
+            self.assertIn(pair, all_pairs)
+        with self.assertRaises(ValueError):
+            ai._choose_gaps_fast(model, epsilon=1.1)
+        with self.assertRaises(ValueError):
+            ai._choose_gaps_fast(model, search_depth=0)
+        with self.assertRaises(ValueError):
+            ai._choose_gaps_fast(model, win_delay_penalty=1.0)
+
+    def test_packed_paths_respect_model_predict_seam(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=2, seed=22)
+        state = pr.initial_position("a", "a")
+        with mock.patch.object(ai, "_model_value", return_value=0.0):
+            self.assertEqual(ai.choose_gaps(model), ("a", "a"))
+            self.assertEqual(
+                ai.make_gap_chooser(model, search_depth=1)(), "aa"
+            )
+            self.assertEqual(ai.make_gap_chooser(model)(), "aa")
+        with mock.patch.object(
+            model, "predict", return_value=0.0
+        ) as predict:
+            move = ai.choose_move(model, *state, search_depth=1)
+            self.assertIn(move, pr.generate_moves(*state))
+            self.assertGreater(predict.call_count, 0)
+            self.assertEqual(
+                ai.make_gap_chooser(model, search_depth=1)(), "aa"
+            )
+            self.assertGreater(predict.call_count, 0)
+
+    def test_packed_paths_respect_forward_and_instance_overrides(self) -> None:
+        class ForwardOverride(ai.ValueNetwork):
+            def predict(self, features: object) -> float:
+                return 1.0
+
+        base = ai.ValueNetwork.create(hidden_dim=2, seed=24)
+        model = ForwardOverride.from_dict(base.to_dict())
+        self.assertFalse(ai.packed_inference_ok(model))
+        state = pr.initial_position("a", "a")
+        self.assertEqual(
+            ai.choose_move(model, *state, search_depth=1),
+            pr.generate_moves(*state)[0],
+        )
+        self.assertEqual(
+            ai.make_gap_chooser(model, search_depth=1)(), "aa"
+        )
+
+        instance_model = ai.ValueNetwork.create(hidden_dim=2, seed=25)
+        instance_model._pack_inference = (  # type: ignore[method-assign]
+            lambda: ((), 0.0)
+        )
+        self.assertFalse(ai.packed_inference_ok(instance_model))
+        with mock.patch.object(
+            instance_model, "_predict_packed", side_effect=AssertionError
+        ):
+            self.assertIn(
+                ai.choose_move(instance_model, *state, search_depth=1),
+                pr.generate_moves(*state),
+            )
+
+        instance_forward = ai.ValueNetwork.create(hidden_dim=2, seed=26)
+        instance_forward.forward = (  # type: ignore[method-assign]
+            lambda features: (
+                [0.0] * instance_forward.hidden_dim,
+                -50.0,
+            )
+        )
+        self.assertFalse(ai.packed_inference_ok(instance_forward))
+
+        class ForwardSubclass(ai.ValueNetwork):
+            def forward(
+                self, features: object
+            ) -> tuple[list[float], float]:
+                return [0.0] * self.hidden_dim, -50.0
+
+        forward_subclass = ForwardSubclass.from_dict(base.to_dict())
+        self.assertFalse(ai.packed_inference_ok(forward_subclass))
+        with mock.patch.object(
+            ai.ValueNetwork,
+            "forward",
+            lambda self, features: ([0.0] * self.hidden_dim, -50.0),
+        ):
+            self.assertFalse(ai.packed_inference_ok(model))
+        with mock.patch.object(
+            ai, "sigmoid", lambda logit: 0.75
+        ):
+            self.assertFalse(ai.packed_inference_ok(model))
+        with mock.patch.object(
+            ai, "evaluate_position", return_value=0.5
+        ):
+            self.assertFalse(ai.packed_inference_ok(model))
+            self.assertEqual(
+                ai.make_gap_chooser(model, search_depth=1)(), "aa"
+            )
+
+    def test_narrow_windows_and_unstoppable_bound_stay_sound(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=4, seed=135)
+        state = pr.initial_position("c", "f")
+        for discount in (1.0, 0.98, 0.9):
+            for alpha, beta in ((0.0, 0.005), (0.99, 1.0), (0.0, 1.0)):
+                with self.subTest(
+                    discount=discount, alpha=alpha, beta=beta
+                ):
+                    tt: ai._TTTable = {}
+                    ai._search_value(
+                        model, *state, 2, alpha, beta, None, discount, tt
+                    )
+                    full = ai._search_value(
+                        model, *state, 2, 0.0, 1.0, None, discount, tt
+                    )
+                    plain = ai._search_value(
+                        model,
+                        *state,
+                        2,
+                        0.0,
+                        1.0,
+                        None,
+                        discount,
+                        None,
+                        False,
+                    )
+                    self.assertAlmostEqual(full, plain, places=12)
+
+        shipped = ai.ValueNetwork.load(
+            Path(ai.__file__).with_name("ai_model.json")
+        )
+        us, them = 1 << 8, 1 << 47
+        win_plies = ai._unstoppable_win_plies(us, them)
+        self.assertGreater(win_plies, 0)
+        bound = 0.5 * (1.0 + 0.98 ** (win_plies - 1))
+        tt = {}
+        value = ai._search_value(
+            shipped,
+            us,
+            them,
+            0,
+            2,
+            0.0,
+            1.0,
+            discount=0.98,
+            tt=tt,
+        )
+        self.assertGreaterEqual(value, bound - 1e-12)
+        repeat = ai._search_value(
+            shipped,
+            us,
+            them,
+            0,
+            2,
+            0.0,
+            1.0,
+            discount=0.98,
+            tt=tt,
+        )
+        self.assertAlmostEqual(value, repeat, places=12)
+        with mock.patch.object(ai, "_model_value", return_value=0.0):
+            saturated = ai._search_value(
+                shipped, us, them, 0, 2, 0.0, 1.0, discount=0.98
+            )
+        self.assertGreaterEqual(saturated, bound - 1e-12)
+
+    def test_choose_gaps_fast_depth_two_matches_oracle(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=4, seed=23)
+        depth = 2
+        penalty = 0.05
+        discount = 1.0 - penalty
+        scored = []
+        for white_gap, black_gap in ai._CANONICAL_GAP_PAIRS:
+            mirror_white = pr.FILES[7 - pr.FILES.index(white_gap)]
+            mirror_black = pr.FILES[7 - pr.FILES.index(black_gap)]
+            w1 = ai._search_value(
+                model,
+                *pr.initial_position(white_gap, black_gap),
+                depth,
+                0.0,
+                1.0,
+                discount=discount,
+            )
+            w2 = ai._search_value(
+                model,
+                *pr.initial_position(mirror_white, mirror_black),
+                depth,
+                0.0,
+                1.0,
+                discount=discount,
+            )
+            scored.append(((white_gap, black_gap), 1.0 - 0.5 * (w1 + w2)))
+        best_score = max(score for _, score in scored)
+        expected = next(
+            pair for pair, score in scored if score == best_score
+        )
+        self.assertEqual(
+            ai._choose_gaps_fast(
+                model, search_depth=depth, win_delay_penalty=penalty
+            ),
+            expected,
+        )
+
+    def test_make_gap_chooser_fast_path_forwards_penalty(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=2, seed=20)
+        rng = random.Random(21)
+        with mock.patch.object(
+            ai, "_choose_gaps_fast", return_value=("c", "h")
+        ) as fast:
+            chooser = ai.make_gap_chooser(
+                model,
+                rng=rng,
+                epsilon=0.1,
+                search_depth=3,
+                win_delay_penalty=0.05,
+            )
+            self.assertEqual(chooser(), "ch")
+        fast.assert_called_once_with(
+            model,
+            rng=rng,
+            epsilon=0.1,
+            search_depth=3,
+            win_delay_penalty=0.05,
+        )
+        with self.assertRaises(ValueError):
+            ai.make_gap_chooser(model, win_delay_penalty=-0.1)
 
 
 class StartingPositionTest(unittest.TestCase):
@@ -880,139 +1478,12 @@ class StartingPositionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ai.score_gap_pair(model, "a", "a", search_depth=True)
 
-    def test_self_play_uses_black_gap_choice(self) -> None:
-        model = ai.ValueNetwork.create(seed=26)
-        rng = random.Random(27)
-        with mock.patch.object(
-            ai, "choose_gaps", return_value=("f", "g")
-        ) as choose:
-            game = ai.self_play_game(
-                model, rng=rng, epsilon=0.25, max_plies=5
-            )
-        self.assertEqual(game.gaps, ("f", "g"))
-        choose.assert_called_once_with(
-            model,
-            rng=rng,
-            epsilon=0.25,
-            white_gap=None,
-            black_gap=None,
-        )
-        self.assertGreater(len(game.examples), 0)
-        state = pr.initial_position("f", "g")
-        for move in game.moves:
-            self.assertIn(move, pr.generate_moves(*state))
-            state = pr.make_child(*state, move)
-
-        with mock.patch.object(
-            ai, "choose_gaps", side_effect=AssertionError("unexpected")
-        ):
-            explicit = ai.self_play_game(
-                model,
-                rng=random.Random(27),
-                white_gap="A",
-                black_gap="B",
-                max_plies=2,
-            )
-        self.assertEqual(explicit.gaps, ("a", "b"))
-
-        for white_gap, black_gap in (
-            ("a", 3),
-            (3, "a"),
-            (3, None),
-            (None, 3),
-        ):
-            with self.subTest(white_gap=white_gap, black_gap=black_gap):
-                with self.assertRaises(ValueError):
-                    ai.self_play_game(
-                        model,
-                        white_gap=white_gap,
-                        black_gap=black_gap,
-                        max_plies=2,
-                    )
-
-        partial_rng = random.Random(31)
-        with mock.patch.object(
-            ai, "choose_gaps", return_value=("a", "g")
-        ) as choose:
-            partial = ai.self_play_game(
-                model,
-                rng=partial_rng,
-                white_gap="A",
-                max_plies=2,
-            )
-        self.assertEqual(partial.gaps, ("a", "g"))
-        choose.assert_called_once_with(
-            model,
-            rng=partial_rng,
-            epsilon=0.0,
-            white_gap="A",
-            black_gap=None,
-        )
-
-    def test_self_play_validates_limits(self) -> None:
-        model = ai.ValueNetwork.create(hidden_dim=4, seed=27)
-        for bad in (0, -1, 2.5, float("nan"), float("inf"), True, "2"):
-            with self.subTest(limit="max_plies", value=bad):
-                with self.assertRaises(ValueError):
-                    ai.self_play_game(
-                        model,
-                        white_gap="a",
-                        black_gap="a",
-                        max_plies=bad,  # type: ignore[arg-type]
-                    )
-            with self.subTest(limit="search_depth", value=bad):
-                with self.assertRaises(ValueError):
-                    ai.self_play_game(
-                        model,
-                        white_gap="a",
-                        black_gap="a",
-                        max_plies=2,
-                        search_depth=bad,  # type: ignore[arg-type]
-                    )
-        for bad_lambda in (
-            -0.1,
-            1.1,
-            float("nan"),
-            float("inf"),
-            True,
-            False,
-            "0.5",
-            None,
-            10**400,
-            -(10**400),
-        ):
-            with self.subTest(td_lambda=bad_lambda):
-                with self.assertRaises(ValueError):
-                    ai.self_play_game(
-                        model,
-                        white_gap="a",
-                        black_gap="a",
-                        max_plies=2,
-                        td_lambda=bad_lambda,  # type: ignore[arg-type]
-                    )
-        for bad_penalty in (-0.1, 1.0, 1.5, float("nan"), True, "0.1"):
-            with self.subTest(win_delay_penalty=bad_penalty):
-                with self.assertRaises(ValueError):
-                    ai.self_play_game(
-                        model,
-                        white_gap="a",
-                        black_gap="a",
-                        max_plies=2,
-                        win_delay_penalty=bad_penalty,  # type: ignore
-                    )
-                with self.assertRaises(ValueError):
-                    ai.choose_move(
-                        model,
-                        *pr.initial_position("a", "a"),
-                        win_delay_penalty=bad_penalty,  # type: ignore
-                    )
-
     def test_make_gap_chooser_works_with_pawnrace(self) -> None:
         model = ai.ValueNetwork.create(seed=28)
         rng = random.Random(29)
         with mock.patch.object(
-            ai, "choose_gaps", return_value=("c", "h")
-        ) as choose:
+            ai, "_choose_gaps_fast", return_value=("c", "h")
+        ) as fast:
             gap_chooser = ai.make_gap_chooser(
                 model, rng=rng, epsilon=0.2
             )
@@ -1021,23 +1492,28 @@ class StartingPositionTest(unittest.TestCase):
                 "B",
                 io.StringIO("ch\n"),
                 out,
-                chooser=ai.make_chooser(model),
+                chooser=ai.make_chooser(model, ponder=False),
                 gap_chooser=gap_chooser,
             )
-        choose.assert_called_once_with(
+        fast.assert_called_once_with(
             model,
             rng=rng,
             epsilon=0.2,
             search_depth=ai.DEFAULT_GAP_SEARCH_DEPTH,
+            win_delay_penalty=ai.DEFAULT_WIN_DELAY_PENALTY,
         )
         self.assertEqual(out.getvalue(), "CH\n")
         with mock.patch.object(
-            ai, "choose_gaps", return_value=("a", "a")
-        ) as choose:
+            ai, "_choose_gaps_fast", return_value=("a", "a")
+        ) as fast:
             chooser = ai.make_gap_chooser(model, search_depth=3)
             self.assertEqual(chooser(), "aa")
-        choose.assert_called_once_with(
-            model, rng=None, epsilon=0.0, search_depth=3
+        fast.assert_called_once_with(
+            model,
+            rng=None,
+            epsilon=0.0,
+            search_depth=3,
+            win_delay_penalty=ai.DEFAULT_WIN_DELAY_PENALTY,
         )
 
     def test_cli_play_passes_gap_chooser(self) -> None:
@@ -1049,7 +1525,7 @@ class StartingPositionTest(unittest.TestCase):
                     with (
                         mock.patch.object(pr, "play_game") as play,
                         mock.patch.object(
-                            ai, "choose_gaps", return_value=("c", "h")
+                            ai, "_choose_gaps_fast", return_value=("c", "h")
                         ),
                     ):
                         code = ai.main(
@@ -1063,923 +1539,190 @@ class StartingPositionTest(unittest.TestCase):
                         self.assertEqual(kwargs["gap_chooser"](), "ch")
 
 
-class SelfPlayAndTrainingTest(unittest.TestCase):
-    def test_self_play_game_records_and_labels_moves(self) -> None:
-        model = ai.ValueNetwork.create(seed=6)
-        game = ai.self_play_game(
-            model,
-            rng=random.Random(7),
-            epsilon=0.5,
-            white_gap="A",
-            black_gap="A",
-        )
-        self.assertEqual(game.gaps, ("a", "a"))
-        self.assertIsNotNone(game.winner)
-        self.assertGreater(len(game.moves), 1)
-        self.assertEqual(len(game.moves), len(game.examples))
-        self.assertEqual(
-            {example.outcome for example in game.examples},
-            {0.0, 1.0},
-        )
-
-        state = pr.initial_position(*game.gaps)
-        turn_white = True
-        for move, example in zip(
-            game.moves, game.examples, strict=True
-        ):
-            self.assertIn(move, pr.generate_moves(*state))
-            expected = 1.0 if turn_white == game.winner else 0.0
-            self.assertEqual(example.outcome, expected)
-            self.assertEqual(len(example.features), ai.FEATURE_DIM)
-            state = pr.make_child(*state, move)
-            turn_white = not turn_white
-
-    def test_self_play_td_lambda_targets(self) -> None:
-        model = ai.ValueNetwork.create(seed=81)
-        kwargs = {
-            "white_gap": "a",
-            "black_gap": "h",
-            "epsilon": 0.0,
-        }
-        mc = ai.self_play_game(
-            model, rng=random.Random(82), td_lambda=1.0, **kwargs
-        )
-        half = ai.self_play_game(
-            model, rng=random.Random(82), td_lambda=0.5, **kwargs
-        )
-        td0 = ai.self_play_game(
-            model, rng=random.Random(82), td_lambda=0.0, **kwargs
-        )
-        self.assertEqual(mc.moves, half.moves)
-        self.assertEqual(mc.moves, td0.moves)
-        count = len(mc.moves)
-        self.assertGreater(count, 1)
-
-        expected = [0.0] * count
-        expected[-1] = mc.examples[-1].outcome
-        for index in range(count - 2, -1, -1):
-            next_value = model.predict(mc.examples[index + 1].features)
-            expected[index] = (
-                0.5 * (1.0 - next_value) + 0.5 * (1.0 - expected[index + 1])
-            )
-        for example, want in zip(half.examples, expected, strict=True):
-            self.assertAlmostEqual(example.outcome, want, places=12)
-        for index, example in enumerate(td0.examples[:-1]):
-            next_value = model.predict(mc.examples[index + 1].features)
+class GameplayIntegrationTest(unittest.TestCase):
+    def test_pack_inference_matches_predict(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=8, seed=101)
+        packed = model._pack_inference()
+        for wg, bg in (("a", "a"), ("d", "e"), ("g", "b")):
+            state = pr.initial_position(wg, bg)
+            feats = ai.position_features(*state)
             self.assertAlmostEqual(
-                example.outcome, 1.0 - next_value, places=12
+                model._predict_packed(feats, packed),
+                model.predict(feats),
+                places=14,
             )
-        self.assertEqual(
-            td0.examples[-1].outcome, mc.examples[-1].outcome
+
+    def test_exact_endgame_prefers_fastest_win_and_slowest_loss(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=2, seed=102)
+        # White: a6 (win in 2 quiet moves via a7->a8) and h2 (slow);
+        # Black: c7 (needs 5 moves to reach rank 1).
+        us = (1 << (5 * 8 + 0)) | (1 << (1 * 8 + 7))
+        them = 1 << (6 * 8 + 2)
+        memo: dict[tuple[int, int, int], int] = {}
+        plies = ai._exact_endgame_plies(us, them, 0, memo)
+        self.assertEqual(plies, 3)  # a6->a7, opp, a7->a8
+        move = ai.choose_move(
+            model, us, them, 0, search_depth=2, exact_endgame=True
         )
-        capped = ai.self_play_game(
-            model,
-            rng=random.Random(83),
-            white_gap="a",
-            black_gap="a",
-            max_plies=1,
-            td_lambda=0.0,
+        # Must push the a6 pawn to a7 (win in 3 plies) rather than h2.
+        self.assertEqual(move[0], 1 << (5 * 8 + 0))
+        self.assertEqual(move[1], 1 << (6 * 8 + 0))
+
+        # Mirror role: Black pawn on rank 2 (winning in 2 plies after us moves),
+        # White has a2 (double push delays? no, rank 2 can move a3 or a4) vs
+        # rank 7 capture/block scenario; test _choose_exact_endgame_move picks
+        # the slowest forced loss.
+        us_loss = 1 << (1 * 8 + 0)
+        them_win = 1 << (1 * 8 + 7)  # h2 -> h1 on opponent's turn
+        memo.clear()
+        loss_plies = ai._exact_endgame_plies(us_loss, them_win, 0, memo)
+        self.assertEqual(loss_plies, -2)
+
+        # Slowest forced loss: White a2, a4 vs Black b5, c3.
+        # - a2-a3 loses in 2 plies (b5xa4 stalemates White a3)
+        # - a4-a5 and a4xb5 lose in 4 plies (child_res == 3)
+        us_sl = (1 << (1 * 8 + 0)) | (1 << (3 * 8 + 0))
+        them_sl = (1 << (4 * 8 + 1)) | (1 << (2 * 8 + 2))
+        memo.clear()
+        self.assertEqual(ai._exact_endgame_plies(us_sl, them_sl, 0, memo), -4)
+        chosen_sl = ai.choose_move(
+            model, us_sl, them_sl, 0, search_depth=2, exact_endgame=True
         )
-        self.assertEqual(capped.examples[0].outcome, 0.5)
+        # Must NOT play a2-a3 (loses in 2 plies); must play an a4 move (4 plies).
+        self.assertEqual(chosen_sl[0], 1 << (3 * 8 + 0))
 
-    def test_self_play_td_lambda_matches_n_step_oracle(self) -> None:
-        model = ai.ValueNetwork.create(hidden_dim=2, seed=85)
-
-        def first_legal(
-            model_arg: ai.ValueNetwork,
-            us: int,
-            them: int,
-            ep: int,
-            **kwargs: object,
-        ) -> pr.Move:
-            return pr.generate_moves(us, them, ep)[0]
-
-        with (
-            mock.patch.object(ai, "choose_move", side_effect=first_legal),
-            mock.patch.object(
-                model, "predict", side_effect=[0.7, 0.2]
-            ) as predict,
-        ):
-            game = ai.self_play_game(
+    def test_root_rng_pruning_preserves_exact_ties(self) -> None:
+        # Constant-value model makes all non-terminal moves tie exactly.
+        model = ai.ValueNetwork(
+            input_dim=ai.FEATURE_DIM,
+            hidden_dim=1,
+            hidden_weights=[[0.0] * ai.FEATURE_DIM],
+            hidden_bias=[0.0],
+            hidden2_weights=[[0.0]],
+            hidden2_bias=[0.0],
+            output_weights=[0.0],
+            output_bias=0.0,
+        )
+        state = pr.initial_position("a", "a")
+        legal = pr.generate_moves(*state)
+        seen = {
+            ai.choose_move(
                 model,
-                rng=random.Random(86),
-                white_gap="a",
-                black_gap="a",
-                max_plies=3,
-                td_lambda=0.5,
+                *state,
+                rng=random.Random(seed),
+                search_depth=2,
+                win_delay_penalty=0.0,
             )
-        self.assertIsNone(game.winner)
-        self.assertEqual(len(game.examples), 3)
-        self.assertEqual(predict.call_count, 2)
-        # Capped tail z=0.5; V(s1)=0.2, V(s2)=0.7.
-        expected = [
-            0.5 * (1 - 0.2) + 0.5 * 0.5 * 0.7 + 0.25 * 0.5,
-            0.5 * (1 - 0.7) + 0.5 * 0.5,
-            0.5,
-        ]
-        for example, want in zip(game.examples, expected, strict=True):
-            self.assertAlmostEqual(example.outcome, want, places=12)
+            for seed in range(80)
+        }
+        self.assertEqual(seen, set(legal))
 
-    def test_self_play_cap_and_validation(self) -> None:
-        model = ai.ValueNetwork.create(seed=8)
-        game = ai.self_play_game(
-            model,
-            rng=random.Random(9),
-            white_gap="a",
-            black_gap="a",
-            max_plies=1,
-        )
-        self.assertIsNone(game.winner)
-        self.assertEqual(len(game.examples), 1)
-        self.assertEqual(game.examples[0].outcome, 0.5)
-        with self.assertRaises(ValueError):
-            ai.self_play_game(model, epsilon=2.0)
-        with self.assertRaises(ValueError):
-            ai.self_play_game(model, max_plies=0)
-
-    def test_fit_learns_simple_labels(self) -> None:
-        model = ai.ValueNetwork.create(hidden_dim=4, seed=10)
-        first_state = pr.initial_position("a", "a")
-        second_state = pr.initial_position("h", "h")
-        win_features = ai.position_features(*first_state)
-        lose_features = ai.position_features(*second_state)
-        examples = [
-            ai.TrainingExample(win_features, 1.0),
-            ai.TrainingExample(lose_features, 0.0),
-        ]
-        before = (
-            model.predict(win_features) - 1.0
-        ) ** 2 + model.predict(lose_features) ** 2
-        loss = ai.fit(
-            model,
-            examples,
-            epochs=50,
-            batch_size=2,
-            learning_rate=0.1,
-            rng=random.Random(11),
-        )
-        after = (
-            model.predict(win_features) - 1.0
-        ) ** 2 + model.predict(lose_features) ** 2
-        self.assertTrue(math.isfinite(loss))
-        self.assertLess(after, before)
-        self.assertGreater(model.predict(win_features), 0.5)
-        self.assertLess(model.predict(lose_features), 0.5)
-
-    def test_fit_adam_optimizer_learns_simple_labels(self) -> None:
-        model = ai.ValueNetwork.create(hidden_dim=4, seed=25)
-        win_features = ai.position_features(*pr.initial_position("a", "a"))
-        lose_features = ai.position_features(*pr.initial_position("h", "h"))
-        examples = [
-            ai.TrainingExample(win_features, 1.0),
-            ai.TrainingExample(lose_features, 0.0),
-        ]
-        optimizer = ai._AdamOptimizer(model)
-        before = (
-            model.predict(win_features) - 1.0
-        ) ** 2 + model.predict(lose_features) ** 2
-        loss = ai.fit(
-            model,
-            examples,
-            epochs=20,
-            batch_size=2,
-            learning_rate=0.05,
-            rng=random.Random(26),
-            optimizer=optimizer,
-        )
-        after = (
-            model.predict(win_features) - 1.0
-        ) ** 2 + model.predict(lose_features) ** 2
-        self.assertTrue(math.isfinite(loss))
-        self.assertLess(after, before)
-        self.assertGreater(model.predict(win_features), 0.5)
-        self.assertLess(model.predict(lose_features), 0.5)
-        self.assertEqual(optimizer.steps, 20)
-
-    def test_batch_gradients_match_finite_differences(self) -> None:
-        def batch_loss(network: ai.ValueNetwork, batch) -> float:
-            total = 0.0
-            for example in batch:
-                _, logit = network._forward(example.features)
-                probability = ai._sigmoid(logit)
-                clamped = min(max(probability, 1e-12), 1.0 - 1e-12)
-                total -= (
-                    example.outcome * math.log(clamped)
-                    + (1.0 - example.outcome) * math.log(1.0 - clamped)
-                )
-            return total / len(batch)
-
-        rng = random.Random(101)
-        batch = [
-            ai.TrainingExample(
-                tuple(rng.random() for _ in range(ai.FEATURE_DIM)),
-                rng.random(),
+    def test_tt_max_entries_bounds_cache_growth(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=2, seed=103)
+        state = pr.initial_position("a", "a")
+        tt: ai._TTTable = {}
+        hints: ai._TTHints = {}
+        memo: ai._LeafMemo = {}
+        with mock.patch.object(ai, "_TT_MAX_ENTRIES", 8):
+            val = ai._search_value(
+                model, *state, 3, 0.0, 1.0, memo, tt=tt, hints=hints
             )
-            for _ in range(4)
-        ]
-        base = ai.ValueNetwork.create(hidden_dim=3, seed=102)
-        sgd_after = ai.ValueNetwork.from_dict(base.to_dict())
-        lr = 0.5
-        l2 = 0.05
-        loss = ai.fit(
-            sgd_after,
-            batch,
-            epochs=1,
-            batch_size=len(batch),
-            learning_rate=lr,
-            l2=l2,
-            rng=random.Random(103),
-        )
-        self.assertTrue(math.isfinite(loss))
-        probe = ai.ValueNetwork.from_dict(base.to_dict())
-        eps = 1e-6
+        self.assertTrue(0.0 <= val <= 1.0)
+        self.assertLessEqual(len(tt), 8)
+        self.assertLessEqual(len(hints), 8)
+        self.assertLessEqual(len(memo), 8)
 
-        def numeric(setter, original: float) -> float:
-            setter(original + eps)
-            plus = batch_loss(probe, batch)
-            setter(original - eps)
-            minus = batch_loss(probe, batch)
-            setter(original)
-            return (plus - minus) / (2 * eps)
-
-        checks = [
-            (
-                (base.output_bias - sgd_after.output_bias) / lr,
-                numeric(
-                    lambda value: setattr(probe, "output_bias", value),
-                    base.output_bias,
-                ),
+    def test_tt_trim_evicts_oldest_quarter_instead_of_clearing(self) -> None:
+        tt: ai._TTTable = {
+            (i, 0, 0, 1, 1.0, True): (ai._TT_EXACT, 0.5, None)
+            for i in range(8)
+        }
+        memo: ai._LeafMemo = {(i, 0, 0): float(i) for i in range(8)}
+        with mock.patch.object(ai, "_TT_MAX_ENTRIES", 8):
+            ai._tt_store(
+                tt,
+                (99, 0, 0, 1, 1.0, True),
+                (ai._TT_EXACT, 0.7, None),
             )
-        ]
-        for j in range(base.hidden_dim):
-            checks.append(
-                (
-                    (base.output_weights[j] - sgd_after.output_weights[j])
-                    / lr
-                    - l2 * base.output_weights[j],
-                    numeric(
-                        lambda value, j=j: (
-                            probe.output_weights.__setitem__(j, value)
-                        ),
-                        base.output_weights[j],
-                    ),
-                )
-            )
-            checks.append(
-                (
-                    (base.hidden_bias[j] - sgd_after.hidden_bias[j]) / lr,
-                    numeric(
-                        lambda value, j=j: (
-                            probe.hidden_bias.__setitem__(j, value)
-                        ),
-                        base.hidden_bias[j],
-                    ),
-                )
-            )
-            for i in (0, 17, ai.FEATURE_DIM - 1):
-                checks.append(
-                    (
-                        (
-                            base.hidden_weights[j][i]
-                            - sgd_after.hidden_weights[j][i]
-                        )
-                        / lr
-                        - l2 * base.hidden_weights[j][i],
-                        numeric(
-                            lambda value, j=j, i=i: (
-                                probe.hidden_weights[j].__setitem__(i, value)
-                            ),
-                            base.hidden_weights[j][i],
-                        ),
-                    )
-                )
-        for implied, expected in checks:
-            self.assertAlmostEqual(implied, expected, places=6)
+            ai._memo_store(memo, (99, 0, 0), 0.9)
+        self.assertEqual(len(tt), 7)
+        self.assertIn((99, 0, 0, 1, 1.0, True), tt)
+        self.assertNotIn((0, 0, 0, 1, 1.0, True), tt)
+        self.assertNotIn((1, 0, 0, 1, 1.0, True), tt)
+        self.assertIn((7, 0, 0, 1, 1.0, True), tt)
+        self.assertEqual(len(memo), 7)
+        self.assertIn((99, 0, 0), memo)
+        self.assertNotIn((0, 0, 0), memo)
+        self.assertNotIn((1, 0, 0), memo)
+        self.assertIn((7, 0, 0), memo)
 
-        adam_before = ai.ValueNetwork.from_dict(base.to_dict())
-        adam_after = ai.ValueNetwork.from_dict(base.to_dict())
-        optimizer = ai._AdamOptimizer(adam_after)
-        ai.fit(
-            adam_after,
-            batch,
-            epochs=1,
-            batch_size=len(batch),
-            learning_rate=0.01,
-            l2=0.0,
-            rng=random.Random(104),
-            optimizer=optimizer,
-        )
-        self.assertEqual(optimizer.steps, 1)
-        # Adam's first step moves each parameter in the descent direction.
-        sgd_bias_delta = sgd_after.output_bias - base.output_bias
-        adam_bias_delta = adam_after.output_bias - base.output_bias
-        if abs(sgd_bias_delta) > 1e-12:
-            self.assertGreater(adam_bias_delta * sgd_bias_delta, 0.0)
-            self.assertAlmostEqual(abs(adam_bias_delta), 0.01, places=5)
-        else:
-            self.assertEqual(adam_bias_delta, 0.0)
-        for j in range(base.hidden_dim):
-            sgd_delta = sgd_after.output_weights[j] - base.output_weights[j]
-            adam_delta = (
-                adam_after.output_weights[j] - base.output_weights[j]
-            )
-            if abs(sgd_delta) > 1e-12:
-                self.assertGreater(adam_delta * sgd_delta, 0.0)
-            sgd_hidden = (
-                sgd_after.hidden_weights[j][0]
-                - base.hidden_weights[j][0]
-            )
-            adam_hidden = (
-                adam_after.hidden_weights[j][0]
-                - base.hidden_weights[j][0]
-            )
-            if abs(sgd_hidden) > 1e-12:
-                self.assertGreater(adam_hidden * sgd_hidden, 0.0)
-        ai.fit(
-            adam_after,
-            batch,
-            epochs=1,
-            batch_size=len(batch),
-            learning_rate=0.01,
-            l2=0.0,
-            rng=random.Random(105),
-            optimizer=optimizer,
-        )
-        self.assertEqual(optimizer.steps, 2)
+    def test_packed_inference_ok_checks_forward_layers(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=2, seed=105)
+        self.assertTrue(ai.packed_inference_ok(model))
 
-    def test_fit_validates_before_empty_examples(self) -> None:
-        model = ai.ValueNetwork.create(hidden_dim=2, seed=17)
-        for kwargs in (
-            {"epochs": 0},
-            {"batch_size": 0},
-            {"learning_rate": 0.0},
-            {"learning_rate": float("nan")},
-            {"learning_rate": float("inf")},
-            {"l2": -1.0},
-            {"l2": float("nan")},
-            {"l2": float("inf")},
-        ):
-            with self.subTest(kwargs=kwargs):
-                with self.assertRaises(ValueError):
-                    ai.fit(model, [], **kwargs)
+        def custom_fl(
+            self: ai.ValueNetwork, features: Sequence[float]
+        ) -> tuple[list[float], list[float], float]:
+            return [0.0] * self.hidden_dim, [0.0] * self.hidden_dim, -50.0
 
-    def test_fit_l2_does_not_scale_with_batch_size(self) -> None:
-        base = ai.ValueNetwork.create(hidden_dim=1, seed=5)
-        features = ai.position_features(*pr.initial_position("a", "a"))
-        outcome = base.predict(features)  # zero data gradient (p - y == 0)
-        lr, l2 = 0.1, 0.01
-        original = base.output_weights[0]
-        adam_weights = []
-        adam_dicts = []
-        for count in (1, 3):
-            examples = [ai.TrainingExample(features, outcome)] * count
-            sgd = ai.ValueNetwork.from_dict(base.to_dict())
-            ai.fit(
-                sgd,
-                examples,
-                epochs=1,
-                batch_size=count,
-                learning_rate=lr,
-                l2=l2,
-                rng=random.Random(0),
-            )
-            self.assertAlmostEqual(
-                (original - sgd.output_weights[0]) / original,
-                lr * l2,
-                places=12,
-            )
-            adam = ai.ValueNetwork.from_dict(base.to_dict())
-            ai.fit(
-                adam,
-                examples,
-                epochs=1,
-                batch_size=count,
-                learning_rate=lr,
-                l2=l2,
-                rng=random.Random(0),
-                optimizer=ai._AdamOptimizer(adam),
-            )
-            self.assertLess(adam.output_weights[0], original)
-            self.assertAlmostEqual(
-                (original - adam.output_weights[0]) / original,
-                lr * l2,
-                delta=1e-12,
-            )
-            adam_weights.append(adam.output_weights[0])
-            adam_dicts.append(adam.to_dict())
-        self.assertEqual(adam_weights[0], adam_weights[1])
-        self.assertEqual(adam_dicts[0], adam_dicts[1])
+        with mock.patch.object(ai.ValueNetwork, "forward_layers", custom_fl):
+            self.assertFalse(ai.packed_inference_ok(model))
+        model.forward_layers = custom_fl.__get__(model, ai.ValueNetwork)  # type: ignore[method-assign]
+        self.assertFalse(ai.packed_inference_ok(model))
 
-    def test_adamw_decouples_weight_decay(self) -> None:
-        base = ai.ValueNetwork.create(hidden_dim=3, seed=7)
-        rng = random.Random(8)
-        batch = [
-            ai.TrainingExample(
-                tuple(rng.random() for _ in range(ai.FEATURE_DIM)),
-                rng.random(),
-            )
-            for _ in range(4)
-        ]
-        lr = 0.02
-        l2 = 0.3
-        no_decay = ai.ValueNetwork.from_dict(base.to_dict())
-        ai.fit(
-            no_decay,
-            batch,
-            epochs=1,
-            batch_size=len(batch),
-            learning_rate=lr,
-            l2=0.0,
-            rng=random.Random(9),
-            optimizer=ai._AdamOptimizer(no_decay),
-        )
-        decayed = ai.ValueNetwork.from_dict(base.to_dict())
-        ai.fit(
-            decayed,
-            batch,
-            epochs=1,
-            batch_size=len(batch),
-            learning_rate=lr,
-            l2=l2,
-            rng=random.Random(9),
-            optimizer=ai._AdamOptimizer(decayed),
-        )
-        expected_output = (
-            no_decay.output_weights[0]
-            - base.output_weights[0] * lr * l2
-        )
-        self.assertAlmostEqual(
-            decayed.output_weights[0], expected_output, places=12
-        )
-        expected_hidden = (
-            no_decay.hidden_weights[0][0]
-            - base.hidden_weights[0][0] * lr * l2
-        )
-        self.assertAlmostEqual(
-            decayed.hidden_weights[0][0], expected_hidden, places=12
-        )
-        # Biases are not decayed by AdamW.
-        self.assertEqual(decayed.output_bias, no_decay.output_bias)
-        self.assertEqual(decayed.hidden_bias, no_decay.hidden_bias)
+    def test_choose_gaps_fast_successive_halving(self) -> None:
+        model = ai.ValueNetwork.create(hidden_dim=2, seed=104)
+        seen_depths: dict[int, int] = {}
+        orig_search = ai._search_core
+        in_call = False
 
-    def test_fit_rejects_optimizer_with_wrong_dimensions(self) -> None:
-        features = ai.position_features(*pr.initial_position("a", "a"))
-        examples = [ai.TrainingExample(features, 1.0)]
-        mismatches = [
-            ai.ValueNetwork.create(input_dim=45, hidden_dim=4, seed=51),
-            ai.ValueNetwork.create(hidden_dim=2, seed=52),
-        ]
-        for other in mismatches:
-            model = ai.ValueNetwork.create(hidden_dim=4, seed=50)
-            before = model.to_dict()
-            optimizer = ai._AdamOptimizer(other)
-            with self.assertRaises(ValueError):
-                ai.fit(
-                    model,
-                    examples,
-                    epochs=1,
-                    batch_size=1,
-                    optimizer=optimizer,
-                )
-            self.assertEqual(model.to_dict(), before)
-            self.assertEqual(optimizer.steps, 0)
+        def recording_search(*args: object, **kwargs: object) -> float:
+            nonlocal in_call
+            if not in_call:
+                depth = int(args[5])  # type: ignore[arg-type]
+                seen_depths[depth] = seen_depths.get(depth, 0) + 1
+                in_call = True
+                try:
+                    return orig_search(*args, **kwargs)  # type: ignore[arg-type]
+                finally:
+                    in_call = False
+            return orig_search(*args, **kwargs)  # type: ignore[arg-type]
 
-    def test_fit_rejects_non_finite_data_without_mutating(self) -> None:
-        model = ai.ValueNetwork.create(hidden_dim=2, seed=20)
-        features = ai.position_features(*pr.initial_position("a", "a"))
-        valid = ai.TrainingExample(features, 1.0)
-        before = model.to_dict()
-        bad_cases = (
-            [ai.TrainingExample(features, float("nan"))],
-            [ai.TrainingExample(features, 1.5)],
-            [ai.TrainingExample((float("nan"),) + features[1:], 1.0)],
-            [ai.TrainingExample(features[:-1], 1.0)],
-        )
-        for bad_examples in bad_cases:
-            with self.subTest(bad_examples=bad_examples):
-                with self.assertRaises(ValueError):
-                    ai.fit(
-                        model,
-                        bad_examples,
-                        epochs=1,
-                        batch_size=1,
-                        learning_rate=0.1,
-                        rng=random.Random(21),
-                    )
-                self.assertEqual(model.to_dict(), before)
-        for kwargs in (
-            {"learning_rate": float("nan")},
-            {"learning_rate": float("inf")},
-            {"l2": float("nan")},
-            {"l2": float("inf")},
-        ):
-            with self.subTest(kwargs=kwargs):
-                with self.assertRaises(ValueError):
-                    ai.fit(
-                        model,
-                        [valid],
-                        epochs=1,
-                        batch_size=1,
-                        **kwargs,
-                    )
-                self.assertEqual(model.to_dict(), before)
+        with mock.patch.object(ai, "_search_core", recording_search):
+            pair = ai._choose_gaps_fast(model, search_depth=4)
+        self.assertEqual(len(pair), 2)
+        # Depth 2 screens all 32 canonical pairs (64 mirrored calls);
+        # depth 4 scores only the top 10 pairs (20 mirrored calls).
+        self.assertEqual(seen_depths.get(2), 64)
+        self.assertEqual(seen_depths.get(4), 20)
 
-    def test_train_runs_self_play_and_saves_model(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "trained.json"
-            model, history = ai.train(
-                generations=2,
-                games_per_generation=3,
-                epochs=1,
-                hidden_dim=6,
-                seed=12,
-                model_path=path,
-            )
-            self.assertTrue(path.exists())
-            self.assertLess(path.stat().st_size, 1_000_000)
-            loaded = ai.ValueNetwork.load(path)
-        self.assertEqual(len(history), 2)
-        self.assertEqual([stat.generation for stat in history], [1, 2])
-        for stat in history:
-            self.assertEqual(stat.games, 3)
-            self.assertGreater(stat.examples, 0)
-            self.assertTrue(math.isfinite(stat.loss))
-            self.assertEqual(
-                stat.white_wins + stat.black_wins + stat.draws, 3
-            )
-            self.assertGreaterEqual(stat.epsilon, 0.05)
-            self.assertLessEqual(stat.epsilon, 0.35)
-        self.assertEqual(loaded.hidden_dim, 6)
-        us, them, ep = pr.initial_position("a", "a")
-        prediction = ai.evaluate_position(model, us, them, ep)
-        self.assertGreaterEqual(prediction, 0.0)
-        self.assertLessEqual(prediction, 1.0)
+        # Two-stage halving for search_depth > 4: 32@d2 -> 10@d4 -> 4@d5.
+        seen_depths_5: dict[int, int] = {}
+        in_call_5 = False
 
-    def test_train_verbose_shows_generation_progress_bar(self) -> None:
-        out = _TtyBuffer()
-        with _terminal(80), contextlib.redirect_stdout(out):
-            ai.train(
-                generations=3,
-                games_per_generation=1,
-                epochs=1,
-                hidden_dim=4,
-                seed=32,
-                verbose=True,
-            )
-        text = out.getvalue()
-        # One final newline: every frame is drawn in place on the same line.
-        self.assertEqual(text.count("\n"), 1)
-        self.assertTrue(text.endswith("\n"))
-        frames = [frame for frame in text[:-1].split("\r") if frame]
-        self.assertEqual(len(frames), 3)
-        self.assertTrue(
-            all(len(frame) == ai._PROGRESS_LINE_WIDTH for frame in frames)
-        )
-        self.assertIn("[" + "█" * 6 + "░" * 14 + "]", frames[0])
-        self.assertIn("[" + "█" * 13 + "░" * 7 + "]", frames[1])
-        self.assertIn("[" + "█" * 20 + "]", frames[2])
-        self.assertNotIn("░", frames[2])
-        self.assertIn("1/3", frames[0])
-        self.assertIn("3/3", frames[-1])
-        self.assertIn("100.0%", frames[-1])
-        self.assertRegex(frames[-1], r"loss=\s*\d+\.\d{4} ")
-        self.assertIn("eps=0.35", frames[0])
-        self.assertIn("eps=0.10", frames[-1])
-        self.assertRegex(frames[-1].strip(), r"\d+:\d{2}<\d+:\d{2}$")
+        def recording_search_5(*args: object, **kwargs: object) -> float:
+            nonlocal in_call_5
+            if not in_call_5:
+                depth = int(args[5])  # type: ignore[arg-type]
+                seen_depths_5[depth] = seen_depths_5.get(depth, 0) + 1
+                in_call_5 = True
+                try:
+                    return 0.5
+                finally:
+                    in_call_5 = False
+            return 0.5
 
-    def test_progress_bar_fits_narrow_terminal(self) -> None:
-        out = _TtyBuffer()
-        with _terminal(50), contextlib.redirect_stdout(out):
-            ai.train(
-                generations=2,
-                games_per_generation=1,
-                epochs=1,
-                hidden_dim=4,
-                seed=33,
-                verbose=True,
-            )
-        frames = [frame for frame in out.getvalue()[:-1].split("\r") if frame]
-        self.assertEqual(len(frames), 2)
-        self.assertTrue(all(len(frame) == 49 for frame in frames))
-        self.assertIn("1/2", frames[0])
-        self.assertIn("2/2", frames[1])
-
-    def test_train_verbose_non_tty_prints_line_per_generation(self) -> None:
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            ai.train(
-                generations=2,
-                games_per_generation=1,
-                epochs=1,
-                hidden_dim=4,
-                seed=34,
-                verbose=True,
-            )
-        text = out.getvalue()
-        self.assertEqual(text.count("\n"), 2)
-        self.assertNotIn("\r", text)
-        lines = text.splitlines()
-        self.assertEqual(len(lines), 2)
-        self.assertTrue(lines[0].startswith("gen 1/2: examples="))
-        self.assertTrue(lines[1].startswith("gen 2/2: examples="))
-        self.assertRegex(lines[0], r"loss=\d+\.\d{4} W/B/D=\d+/\d+/\d+")
-        self.assertIn("epsilon=0.35", lines[0])
-
-    def test_train_verbose_false_is_silent(self) -> None:
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            ai.train(
-                generations=1,
-                games_per_generation=1,
-                epochs=1,
-                hidden_dim=4,
-                seed=35,
-                verbose=False,
-            )
-        self.assertEqual(out.getvalue(), "")
-
-    def test_progress_bar_falls_back_to_ascii_characters(self) -> None:
-        out = _AsciiTtyBuffer()
-        with _terminal(80), contextlib.redirect_stdout(out):
-            ai.train(
-                generations=1,
-                games_per_generation=1,
-                epochs=1,
-                hidden_dim=4,
-                seed=36,
-                verbose=True,
-            )
-        text = out.getvalue()
-        self.assertNotIn("█", text)
-        self.assertNotIn("░", text)
-        self.assertIn("[" + "#" * 20 + "]", text)
-        self.assertEqual(ai._progress_chars(_PlainTtyBuffer()), ("#", "-"))
-        self.assertEqual(ai._progress_chars(_TtyBuffer()), ("█", "░"))
-
-    def test_train_progress_bar_closes_line_on_error(self) -> None:
-        real_fit = ai.fit
-        calls = 0
-
-        def failing_fit(*args: object, **kwargs: object) -> float:
-            nonlocal calls
-            calls += 1
-            if calls == 2:
-                raise RuntimeError("boom")
-            return real_fit(*args, **kwargs)
-
-        out = _TtyBuffer()
-        with _terminal(80), contextlib.redirect_stdout(out):
-            with mock.patch.object(ai, "fit", side_effect=failing_fit):
-                with self.assertRaises(RuntimeError):
-                    ai.train(
-                        generations=2,
-                        games_per_generation=1,
-                        epochs=1,
-                        hidden_dim=4,
-                        seed=37,
-                        verbose=True,
-                    )
-        text = out.getvalue()
-        # Only the first generation completed before the error.
-        self.assertEqual(text.count("\r"), 1)
-        self.assertEqual(text.count("\n"), 1)
-        self.assertTrue(text.endswith("\n"))
-        self.assertIn("1/2", text)
-
-        early_out = _TtyBuffer()
-        with _terminal(80), contextlib.redirect_stdout(early_out):
-            with mock.patch.object(
-                ai, "fit", side_effect=RuntimeError("boom")
-            ):
-                with self.assertRaises(RuntimeError):
-                    ai.train(
-                        generations=2,
-                        games_per_generation=1,
-                        epochs=1,
-                        hidden_dim=4,
-                        seed=38,
-                        verbose=True,
-                    )
-        # No frame was drawn, so no stray blank line is emitted.
-        self.assertEqual(early_out.getvalue(), "")
-
-    def test_format_duration_boundaries(self) -> None:
-        cases = (
-            (0.0, "0:00"),
-            (-1.0, "0:00"),
-            (59.999, "0:59"),
-            (60.0, "1:00"),
-            (3599.0, "59:59"),
-            (3600.0, "1:00:00"),
-            (86399.0, "23:59:59"),
-        )
-        for seconds, expected in cases:
-            with self.subTest(seconds=seconds):
-                self.assertEqual(ai._format_duration(seconds), expected)
-
-    def test_render_progress_bar_rejects_non_positive_total(self) -> None:
-        stats = ai.GenerationStats(
-            generation=1,
-            games=1,
-            examples=1,
-            loss=0.5,
-            epsilon=0.1,
-            white_wins=1,
-            black_wins=0,
-            draws=0,
-        )
-        with self.assertRaises(ValueError):
-            ai._render_progress_bar(stats, 0, 0.0, 0.0)
-        with self.assertRaises(ValueError):
-            ai._render_progress_bar(stats, 1, 0.0, 0.0, width=-1)
-
-    def test_train_validation(self) -> None:
-        with self.assertRaises(ValueError):
-            ai.train(generations=0)
-        with self.assertRaises(ValueError):
-            ai.train(games_per_generation=0)
-        with self.assertRaises(ValueError):
-            ai.train(epochs=0)
-        with self.assertRaises(ValueError):
-            ai.train(epsilon_start=0.1, epsilon_end=0.2)
-        with self.assertRaises(ValueError):
-            ai.train(learning_rate=0.0)
-        with self.assertRaises(ValueError):
-            ai.train(learning_rate=float("nan"))
-        with self.assertRaises(ValueError):
-            ai.train(learning_rate=float("inf"))
-        with self.assertRaises(ValueError):
-            ai.train(l2=float("nan"))
-        with self.assertRaises(ValueError):
-            ai.train(l2=float("inf"))
-        with self.assertRaises(ValueError):
-            ai.train(replay_size=0)
-        with self.assertRaises(ValueError):
-            ai.train(replay_sample=0)
-        with self.assertRaises(ValueError):
-            ai.train(optimizer="rmsprop")
-        with self.assertRaises(ValueError):
-            ai.train(hidden_dim=0)
-        with self.assertRaises(ValueError):
-            ai.train(epsilon_end=-0.1)
-        with self.assertRaises(ValueError):
-            ai.train(epsilon_start=1.1)
-        for bad_lambda in (
-            -0.1,
-            1.1,
-            float("nan"),
-            float("inf"),
-            True,
-            "0.5",
-            None,
-            10**400,
-            -(10**400),
-        ):
-            with self.subTest(td_lambda=bad_lambda):
-                with self.assertRaises(ValueError):
-                    ai.train(td_lambda=bad_lambda)  # type: ignore[arg-type]
-        for bad_penalty in (-0.1, 1.0, float("nan"), True):
-            with self.subTest(win_delay_penalty=bad_penalty):
-                with self.assertRaises(ValueError):
-                    ai.train(
-                        win_delay_penalty=bad_penalty  # type: ignore[arg-type]
-                    )
-        with self.assertRaises(ValueError):
-            ai.train(checkpoint_every=-1)
-        wrong_model = ai.ValueNetwork.create(input_dim=45, hidden_dim=3)
-        with self.assertRaises(ValueError):
-            ai.train(model=wrong_model)
-        with tempfile.TemporaryDirectory() as directory:
-            unused = Path(directory) / "checkpoints"
-            with self.assertRaises(ValueError):
-                ai.train(checkpoint_dir=unused, checkpoint_every=0)
-            self.assertFalse(unused.exists())
-            with self.assertRaises(ValueError):
-                ai.train(
-                    model=wrong_model,
-                    checkpoint_dir=unused,
-                    checkpoint_every=1,
-                )
-            self.assertFalse(unused.exists())
-
-    def test_train_saves_periodic_checkpoints(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            checkpoint_dir = Path(directory) / "checkpoints"
-            final_path = Path(directory) / "final.json"
-            model, _ = ai.train(
-                generations=5,
-                games_per_generation=1,
-                epochs=1,
-                hidden_dim=4,
-                seed=40,
-                model_path=final_path,
-                checkpoint_dir=checkpoint_dir,
-                checkpoint_every=2,
-            )
-            names = sorted(path.name for path in checkpoint_dir.iterdir())
-            self.assertEqual(
-                names,
-                ["model_gen000002.json", "model_gen000004.json"],
-            )
-            for name in names:
-                loaded = ai.ValueNetwork.load(checkpoint_dir / name)
-                self.assertEqual(loaded.input_dim, ai.FEATURE_DIM)
-            self.assertTrue(final_path.exists())
-            self.assertEqual(
-                ai.ValueNetwork.load(final_path).to_dict(), model.to_dict()
-            )
-
-    def test_train_accepts_model_and_trims_replay_buffer(self) -> None:
-        model = ai.ValueNetwork.create(hidden_dim=3, seed=41)
-        with mock.patch.object(ai, "fit", wraps=ai.fit) as fit_mock:
-            trained, history = ai.train(
-                model=model,
-                generations=3,
-                games_per_generation=2,
-                epochs=1,
-                hidden_dim=0,
-                replay_size=5,
-                replay_sample=5000,
-                seed=42,
-            )
-        self.assertIs(trained, model)
-        self.assertEqual(model.hidden_dim, 3)
-        self.assertEqual(len(history), 3)
-        self.assertTrue(all(stat.examples > 0 for stat in history))
-        samples = [call.args[1] for call in fit_mock.call_args_list]
-        self.assertEqual(len(samples), 3)
-        self.assertTrue(all(len(sample) <= 5 for sample in samples))
-        self.assertEqual(len(samples[-1]), 5)
-        self.assertIsInstance(
-            fit_mock.call_args_list[0].kwargs["optimizer"],
-            ai._AdamOptimizer,
-        )
-        self.assertGreaterEqual(len(samples[0]), 5)
-
-    def test_train_accepts_sgd_without_mirror(self) -> None:
-        def fail_mirror(features: ai.Features) -> ai.Features:
-            raise AssertionError("mirror augmentation should be disabled")
-
-        with (
-            mock.patch.object(ai, "_mirror_features", side_effect=fail_mirror),
-            mock.patch.object(ai, "fit", wraps=ai.fit) as fit_mock,
-        ):
-            model, history = ai.train(
-                generations=2,
-                games_per_generation=2,
-                epochs=1,
-                hidden_dim=4,
-                optimizer="sgd",
-                mirror=False,
-                replay_size=50,
-                replay_sample=10,
-                seed=39,
-            )
-        self.assertEqual(len(history), 2)
-        self.assertEqual(model.hidden_dim, 4)
-        self.assertGreater(history[0].examples, 0)
-        samples = [call.args[1] for call in fit_mock.call_args_list]
-        self.assertTrue(all(len(sample) <= 10 for sample in samples))
-        self.assertTrue(
-            all(
-                call.kwargs["optimizer"] is None
-                for call in fit_mock.call_args_list
-            )
-        )
-
-    def test_train_passes_td_lambda_to_self_play(self) -> None:
-        with mock.patch.object(
-            ai, "self_play_game", wraps=ai.self_play_game
-        ) as spy:
-            ai.train(
-                generations=1,
-                games_per_generation=1,
-                epochs=1,
-                hidden_dim=4,
-                seed=84,
-                td_lambda=0.5,
-            )
-        self.assertTrue(spy.call_args_list)
-        for call in spy.call_args_list:
-            self.assertEqual(call.kwargs["td_lambda"], 0.5)
-
-    def test_train_mirror_doubles_fresh_examples(self) -> None:
-        with mock.patch.object(ai, "fit", wraps=ai.fit) as fit_mock:
-            _, history = ai.train(
-                generations=1,
-                games_per_generation=2,
-                epochs=1,
-                hidden_dim=4,
-                replay_size=1000,
-                replay_sample=1000,
-                seed=46,
-            )
-        sampled = fit_mock.call_args.args[1]
-        self.assertEqual(len(sampled), 2 * history[0].examples)
+        with mock.patch.object(ai, "_search_core", recording_search_5):
+            pair_5 = ai._choose_gaps_fast(model, search_depth=5)
+        self.assertEqual(len(pair_5), 2)
+        self.assertEqual(seen_depths_5.get(2), 64)
+        self.assertEqual(seen_depths_5.get(4), 20)
+        self.assertEqual(seen_depths_5.get(5), 8)
 
     def test_make_chooser_works_with_pawnrace(self) -> None:
         model = ai.ValueNetwork.create(seed=13)
         chooser = ai.make_chooser(model, rng=random.Random(14))
+        self.addCleanup(chooser.close)
         out = io.StringIO()
         pr.play_game("W", io.StringIO("aa\n"), out, chooser=chooser)
         lines = out.getvalue().splitlines()
@@ -1989,43 +1732,13 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
         self.assertIsNotNone(move)
         if move is not None:
             self.assertIn(move, pr.generate_moves(us, them, ep))
-
-    def test_cli_train_saves_model(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "cli_model.json"
-            checkpoints = Path(directory) / "checkpoints"
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                code = ai.main(
-                    [
-                        "train",
-                        "--generations",
-                        "1",
-                        "--games",
-                        "1",
-                        "--epochs",
-                        "1",
-                        "--hidden-dim",
-                        "4",
-                        "--seed",
-                        "15",
-                        "--checkpoint-dir",
-                        str(checkpoints),
-                        "--checkpoint-every",
-                        "1",
-                        "--model",
-                        str(path),
-                    ]
-                )
-            self.assertEqual(code, 0)
-            self.assertTrue(path.exists())
-            self.assertTrue(
-                (checkpoints / "model_gen000001.json").exists()
+        chooser.close()
+        self.assertFalse(
+            any(
+                thread.name == "pawnrace-ponder"
+                for thread in threading.enumerate()
             )
-            text = out.getvalue()
-            self.assertTrue(text.startswith("gen 1/1: "))
-            self.assertIn("\nsaved ", text)
-            self.assertNotIn("\r", text)
+        )
 
     def test_documented_defaults(self) -> None:
         def default(func: object, name: str) -> object:
@@ -2041,138 +1754,13 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
         self.assertEqual(
             default(ai.make_gap_chooser, "search_depth"), 2
         )
-        self.assertEqual(default(ai.self_play_game, "td_lambda"), 1.0)
         self.assertEqual(default(ai.choose_move, "win_delay_penalty"), 0.02)
-        self.assertEqual(default(ai.train, "td_lambda"), 0.9)
+        self.assertEqual(ai.DEFAULT_MOVE_TIME_LIMIT, 3.0)
         self.assertEqual(
-            default(ai.train, "win_delay_penalty"), 0.02
+            default(ai.make_chooser, "time_limit"),
+            ai.DEFAULT_MOVE_TIME_LIMIT,
         )
-
-    def test_cli_train_forwards_td_lambda(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "model.json"
-            model = ai.ValueNetwork.create(hidden_dim=2, seed=87)
-
-            def fake_train(**kwargs: object) -> tuple[ai.ValueNetwork, list]:
-                model.save(kwargs["model_path"])  # type: ignore[arg-type]
-                return model, []
-
-            out = io.StringIO()
-            with (
-                mock.patch.object(
-                    ai, "train", side_effect=fake_train
-                ) as train,
-                contextlib.redirect_stdout(out),
-            ):
-                code = ai.main(
-                    [
-                        "train",
-                        "--generations",
-                        "1",
-                        "--games",
-                        "1",
-                        "--td-lambda",
-                        "0.5",
-                        "--model",
-                        str(path),
-                    ]
-                )
-            self.assertEqual(code, 0)
-            self.assertEqual(train.call_args.kwargs["td_lambda"], 0.5)
-            self.assertTrue(path.exists())
-
-    def test_cli_train_invalid_td_lambda_returns_1(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "model.json"
-            err = io.StringIO()
-            with contextlib.redirect_stderr(err):
-                code = ai.main(
-                    [
-                        "train",
-                        "--generations",
-                        "1",
-                        "--games",
-                        "1",
-                        "--td-lambda",
-                        "1.5",
-                        "--model",
-                        str(path),
-                    ]
-                )
-            self.assertEqual(code, 1)
-            self.assertIn("ai:", err.getvalue())
-            self.assertFalse(path.exists())
-
-    def test_cli_train_invalid_args_returns_1(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "model.json"
-            err = io.StringIO()
-            with contextlib.redirect_stderr(err):
-                code = ai.main(
-                    [
-                        "train",
-                        "--generations",
-                        "0",
-                        "--model",
-                        str(path),
-                    ]
-                )
-            self.assertEqual(code, 1)
-            self.assertIn("ai:", err.getvalue())
-            self.assertFalse(path.exists())
-
-    def test_cli_train_non_finite_lr_returns_1(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "nan.json"
-            err = io.StringIO()
-            with contextlib.redirect_stderr(err):
-                code = ai.main(
-                    [
-                        "train",
-                        "--generations",
-                        "1",
-                        "--games",
-                        "1",
-                        "--epochs",
-                        "1",
-                        "--hidden-dim",
-                        "4",
-                        "--learning-rate",
-                        "nan",
-                        "--model",
-                        str(path),
-                    ]
-                )
-            self.assertEqual(code, 1)
-            self.assertIn("ai:", err.getvalue())
-            self.assertFalse(path.exists())
-
-    def test_cli_train_unwritable_path_returns_1(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "missing" / "model.json"
-            out = io.StringIO()
-            err = io.StringIO()
-            with (
-                contextlib.redirect_stdout(out),
-                contextlib.redirect_stderr(err),
-            ):
-                code = ai.main(
-                    [
-                        "train",
-                        "--generations",
-                        "1",
-                        "--games",
-                        "1",
-                        "--epochs",
-                        "1",
-                        "--hidden-dim",
-                        "4",
-                        "--model",
-                        str(path),
-                    ]
-                )
-            self.assertEqual(code, 1)
-            self.assertIn("ai:", err.getvalue())
+        self.assertTrue(default(ai.make_chooser, "ponder"))
 
     def test_cli_play_missing_model_returns_1(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -2192,7 +1780,6 @@ class SelfPlayAndTrainingTest(unittest.TestCase):
                 code = ai.main(["play", "W", "--model", str(path)])
             self.assertEqual(code, 1)
             self.assertIn("ai:", err.getvalue())
-
 
 if __name__ == "__main__":
     unittest.main()
