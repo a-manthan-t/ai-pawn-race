@@ -240,11 +240,11 @@ with ai.make_chooser(model) as chooser:  # 3s limit + background pondering
 
 ## Demo
 
-Open `game.html` for a browser replay of a 29-ply self-play game from the
+Open `game.html` for a browser replay of a 25-ply self-play game from the
 shipped v4-feature checkpoint using Numba-accelerated search (3s/move,
 remaining-bound cap, exact proof gate), 2-ply gap choice, and the win-delay
-penalty. Black chose gaps `DA` (White missing `d`, Black missing `a`), and
-White won by promoting on `d8` on ply 29.
+penalty. Black chose gaps `DH` (White missing `d`, Black missing `h`), and
+White won by promoting on `h8` on ply 25.
 
 ## Tests
 
