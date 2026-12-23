@@ -38,6 +38,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
+from typing import Any
 
 import pawnrace as pr
 
@@ -131,6 +132,86 @@ SPARSE_PHASE_BUCKETS = 4
 SPARSE_MAX_ACTIVE = 256
 SPARSE_QUANT_QA_MAX = 255
 SPARSE_QUANT_QB_MAX = 255
+
+
+def _sparse_i16_acc_is_safe(
+    w_pair_i16: Any,
+    b_i16: Any,
+    half: int,
+    qa: int = SPARSE_QUANT_QA_MAX,
+) -> bool:
+    """Return True if int16 packed accumulation cannot overflow.
+
+    Assumes ``w_pair_i16`` has shape ``(SPARSE_FEATURE_DIM, 2 * half)`` and
+    ``b_i16`` has shape ``(half,)``, and bounds legal Pawn Race positions
+    (at most 7 pawns per side on ranks 2–7, at most 14 passed pawns, one active
+    feature per material/tactical/race one-hot group, and at most 42 active
+    ``pair608`` features). Also checks ``0 <= qa <= 32767`` and the 4-row
+    partial-sum margin used by the unrolled accumulation loop.
+    """
+    if qa < 0 or qa > 32767:
+        return False
+    w = _np.asarray(w_pair_i16, dtype=_np.int64)
+    b = _np.asarray(b_i16, dtype=_np.int64)
+    b_pair = _np.concatenate([b, b])
+    pos = _np.maximum(w, 0)
+    neg = _np.maximum(-w, 0)
+
+    def _top_k_sum(arr: Any, k: int) -> Any:
+        if arr.shape[0] <= k:
+            return _np.sum(arr, axis=0)
+        return _np.sum(_np.partition(arr, -k, axis=0)[-k:], axis=0)
+
+    def _group_max(arr: Any, start: int, end: int) -> Any:
+        return _np.max(arr[start:end], axis=0)
+
+    m0 = SPARSE_MATERIAL_OFFSET
+    t0 = SPARSE_TACTICAL_OFFSET
+    r0 = SPARSE_RACE_OFFSET
+    groups = (
+        (m0, t0),
+        (t0, t0 + 8),
+        (t0 + 8, t0 + 16),
+        (t0 + 16, t0 + 24),
+        (t0 + 24, t0 + 32),
+        (t0 + 32, t0 + 40),
+        (t0 + 40, r0),
+        (r0, r0 + 8),
+        (r0 + 8, r0 + 16),
+        (r0 + 16, r0 + 31),
+        (r0 + 31, r0 + 39),
+        (r0 + 39, r0 + 47),
+        (r0 + 47, SPARSE_PAIR_OFFSET),
+    )
+    own_board_end = SPARSE_BOARD_OFFSET + 48
+    extra_start = SPARSE_PASSED_OFFSET
+    pos_bound = (
+        _np.maximum(b_pair, 0)
+        + _top_k_sum(pos[SPARSE_BOARD_OFFSET:own_board_end], 7)
+        + _top_k_sum(pos[own_board_end:extra_start], 7)
+        + _top_k_sum(pos[extra_start:m0], 14)
+        + _top_k_sum(pos[SPARSE_PAIR_OFFSET:], 42)
+    )
+    neg_bound = (
+        _np.maximum(-b_pair, 0)
+        + _top_k_sum(neg[SPARSE_BOARD_OFFSET:own_board_end], 7)
+        + _top_k_sum(neg[own_board_end:extra_start], 7)
+        + _top_k_sum(neg[extra_start:m0], 14)
+        + _top_k_sum(neg[SPARSE_PAIR_OFFSET:], 42)
+    )
+    for start, end in groups:
+        pos_bound = pos_bound + _group_max(pos, start, end)
+        neg_bound = neg_bound + _group_max(neg, start, end)
+    # Also guard 4-row int16 partial sums (w0 + w1) + (w2 + w3) during unroll.
+    max_abs_extra = (
+        int(_np.max(_np.abs(w[extra_start:]))) if w.shape[0] > extra_start else 0
+    )
+    margin = 4 * max_abs_extra
+    return (
+        int(_np.max(pos_bound)) + margin <= 32767
+        and int(_np.max(neg_bound)) + margin <= 32767
+        and half * 2 == w.shape[1]
+    )
 
 
 def _sparse_quant_scales(
@@ -3755,73 +3836,61 @@ if _njit is not None:
         out_idx[nnz] = race_base + 47 + passed_race_diff
         nnz += 1
 
+        # Bitboard-masked pair608 extraction avoids nested rank*file scanning.
+        mid = occ & _NB_U64(0x00FFFFFFFFFFFF00)
         pair = SPARSE_PAIR_OFFSET
-        for rank in range(6):
-            shift = _NB_U64((rank + 1) * 8)
-            u_row = (us >> shift) & _NB_U64(0xFF)
-            t_row = (them >> shift) & _NB_U64(0xFF)
-            occ_row = u_row | t_row
-            if occ_row == _NB_U64_0:
-                continue
-            for file in range(7):
-                if ((occ_row >> _NB_U64(file)) & _NB_U64(3)) == _NB_U64(3):
-                    a = int((t_row >> _NB_U64(file)) & _NB_U64(1))
-                    b = int((t_row >> _NB_U64(file + 1)) & _NB_U64(1))
-                    out_idx[nnz] = (
-                        pair + (file * 6 + rank) * 4 + a * 2 + b
-                    )
-                    nnz += 1
-        for rank in range(5):
-            u0 = (us >> _NB_U64((rank + 1) * 8)) & _NB_U64(0xFF)
-            t0 = (them >> _NB_U64((rank + 1) * 8)) & _NB_U64(0xFF)
-            u1 = (us >> _NB_U64((rank + 2) * 8)) & _NB_U64(0xFF)
-            t1 = (them >> _NB_U64((rank + 2) * 8)) & _NB_U64(0xFF)
-            occ0 = u0 | t0
-            occ1 = u1 | t1
-            both = occ0 & occ1
-            if both != _NB_U64_0:
-                for file in range(8):
-                    if (both >> _NB_U64(file)) & _NB_U64(1):
-                        a = int((t0 >> _NB_U64(file)) & _NB_U64(1))
-                        b = int((t1 >> _NB_U64(file)) & _NB_U64(1))
-                        out_idx[nnz] = (
-                            pair
-                            + 168
-                            + (file * 5 + rank) * 4
-                            + a * 2
-                            + b
-                        )
-                        nnz += 1
-            if occ0 != _NB_U64_0 and occ1 != _NB_U64_0:
-                for file in range(7):
-                    if ((occ0 >> _NB_U64(file)) & _NB_U64(1)) and (
-                        (occ1 >> _NB_U64(file + 1)) & _NB_U64(1)
-                    ):
-                        a = int((t0 >> _NB_U64(file)) & _NB_U64(1))
-                        b = int((t1 >> _NB_U64(file + 1)) & _NB_U64(1))
-                        out_idx[nnz] = (
-                            pair
-                            + 328
-                            + (file * 5 + rank) * 4
-                            + a * 2
-                            + b
-                        )
-                        nnz += 1
-                    if ((occ0 >> _NB_U64(file + 1)) & _NB_U64(1)) and (
-                        (occ1 >> _NB_U64(file)) & _NB_U64(1)
-                    ):
-                        a = int(
-                            (t0 >> _NB_U64(file + 1)) & _NB_U64(1)
-                        )
-                        b = int((t1 >> _NB_U64(file)) & _NB_U64(1))
-                        out_idx[nnz] = (
-                            pair
-                            + 468
-                            + (file * 5 + rank) * 4
-                            + a * 2
-                            + b
-                        )
-                        nnz += 1
+        m_h = mid & ((mid & _NB_NOT_FILE_A) >> _NB_U64(1))
+        while m_h:
+            bit = m_h & (_NB_U64_0 - m_h)
+            m_h ^= bit
+            sq = _NB_MSB64(bit)
+            rank = (sq >> 3) - 1
+            file = sq & 7
+            a = int((them >> _NB_U64(sq)) & _NB_U64(1))
+            b = int((them >> _NB_U64(sq + 1)) & _NB_U64(1))
+            out_idx[nnz] = pair + (file * 6 + rank) * 4 + a * 2 + b
+            nnz += 1
+        m_v = mid & (mid >> _NB_U64(8)) & _NB_U64(0x0000FFFFFFFFFF00)
+        while m_v:
+            bit = m_v & (_NB_U64_0 - m_v)
+            m_v ^= bit
+            sq = _NB_MSB64(bit)
+            rank = (sq >> 3) - 1
+            file = sq & 7
+            a = int((them >> _NB_U64(sq)) & _NB_U64(1))
+            b = int((them >> _NB_U64(sq + 8)) & _NB_U64(1))
+            out_idx[nnz] = pair + 168 + (file * 5 + rank) * 4 + a * 2 + b
+            nnz += 1
+        m_ur = (
+            mid
+            & ((mid & _NB_NOT_FILE_A) >> _NB_U64(9))
+            & _NB_U64(0x0000FFFFFFFFFF00)
+        )
+        while m_ur:
+            bit = m_ur & (_NB_U64_0 - m_ur)
+            m_ur ^= bit
+            sq = _NB_MSB64(bit)
+            rank = (sq >> 3) - 1
+            file = sq & 7
+            a = int((them >> _NB_U64(sq)) & _NB_U64(1))
+            b = int((them >> _NB_U64(sq + 9)) & _NB_U64(1))
+            out_idx[nnz] = pair + 328 + (file * 5 + rank) * 4 + a * 2 + b
+            nnz += 1
+        m_ul = (
+            (mid & _NB_NOT_FILE_A)
+            & ((mid & _NB_NOT_FILE_H) >> _NB_U64(7))
+            & _NB_U64(0x0000FFFFFFFFFF00)
+        )
+        while m_ul:
+            bit = m_ul & (_NB_U64_0 - m_ul)
+            m_ul ^= bit
+            sq = _NB_MSB64(bit)
+            rank = (sq >> 3) - 1
+            file = (sq & 7) - 1
+            a = int((them >> _NB_U64(sq)) & _NB_U64(1))
+            b = int((them >> _NB_U64(sq + 7)) & _NB_U64(1))
+            out_idx[nnz] = pair + 468 + (file * 5 + rank) * 4 + a * 2 + b
+            nnz += 1
         return nnz
 
     @_njit(cache=True)
@@ -3880,6 +3949,166 @@ if _njit is not None:
             return 1.0 / (1.0 + math.exp(-logit64))
         exp_val = math.exp(logit64)
         return exp_val / (1.0 + exp_val)
+
+    @_njit(fastmath=True, cache=True)
+    def _NB_SPARSE_SCRELU_INC_PACKED_I16(
+        us,
+        them,
+        W_pair_i16,
+        Wo_pair_i16,
+        bo_f32,
+        sparse_qa,
+        sparse_scale,
+        active_idx,
+        board_u,
+        board_v,
+        acc_uv_i16,
+    ):
+        """Packed int16-accumulator sparse leaf with 4-row unrolling."""
+        half = board_u.shape[0]
+        p2 = half * 2
+        qa16 = _np.int16(sparse_qa)
+        zero16 = _np.int16(0)
+        for j in range(half):
+            acc_uv_i16[j] = _np.int16(board_u[j])
+            acc_uv_i16[half + j] = _np.int16(board_v[j])
+        nnz = _NB_SPARSE_EXTRA_INDICES(us, them, active_idx)
+        t = 0
+        while t + 3 < nnz:
+            r0 = active_idx[t]
+            r1 = active_idx[t + 1]
+            r2 = active_idx[t + 2]
+            r3 = active_idx[t + 3]
+            for j in range(p2):
+                acc_uv_i16[j] = acc_uv_i16[j] + (
+                    (W_pair_i16[r0, j] + W_pair_i16[r1, j])
+                    + (W_pair_i16[r2, j] + W_pair_i16[r3, j])
+                )
+            t += 4
+        while t < nnz:
+            r = active_idx[t]
+            for j in range(p2):
+                acc_uv_i16[j] = acc_uv_i16[j] + W_pair_i16[r, j]
+            t += 1
+        pawns = int(
+            _NB_POPCOUNT64((us | them) & _NB_U64(0x00FFFFFFFFFFFF00))
+        )
+        if pawns <= 8:
+            bucket = 0
+        elif pawns <= 10:
+            bucket = 1
+        elif pawns <= 12:
+            bucket = 2
+        else:
+            bucket = 3
+        total = _np.int64(0)
+        for j in range(p2):
+            x = acc_uv_i16[j]
+            if x < zero16:
+                x = zero16
+            elif x > qa16:
+                x = qa16
+            xi = _np.int32(x)
+            total += _np.int64(_np.int32(Wo_pair_i16[bucket, j]) * (xi * xi))
+        logit64 = float(bo_f32[bucket]) + float(total) * float(sparse_scale)
+        if logit64 >= 0.0:
+            return 1.0 / (1.0 + math.exp(-logit64))
+        exp_val = math.exp(logit64)
+        return exp_val / (1.0 + exp_val)
+
+    @_njit(fastmath=True, cache=True)
+    def _NB_SPARSE_SCRELU_INC_PACKED_I32(
+        us,
+        them,
+        W_pair_i16,
+        Wo_pair_i16,
+        bo_f32,
+        sparse_qa,
+        sparse_scale,
+        active_idx,
+        board_u,
+        board_v,
+        acc_uv_i32,
+    ):
+        """Packed int32-accumulator sparse leaf fallback with 4-row unroll."""
+        half = board_u.shape[0]
+        p2 = half * 2
+        qa = _np.int32(sparse_qa)
+        zero = _np.int32(0)
+        for j in range(half):
+            acc_uv_i32[j] = _np.int32(board_u[j])
+            acc_uv_i32[half + j] = _np.int32(board_v[j])
+        nnz = _NB_SPARSE_EXTRA_INDICES(us, them, active_idx)
+        t = 0
+        while t + 3 < nnz:
+            r0 = active_idx[t]
+            r1 = active_idx[t + 1]
+            r2 = active_idx[t + 2]
+            r3 = active_idx[t + 3]
+            for j in range(p2):
+                acc_uv_i32[j] += (
+                    (_np.int32(W_pair_i16[r0, j]) + _np.int32(W_pair_i16[r1, j]))
+                    + (_np.int32(W_pair_i16[r2, j]) + _np.int32(W_pair_i16[r3, j]))
+                )
+            t += 4
+        while t < nnz:
+            r = active_idx[t]
+            for j in range(p2):
+                acc_uv_i32[j] += _np.int32(W_pair_i16[r, j])
+            t += 1
+        pawns = int(
+            _NB_POPCOUNT64((us | them) & _NB_U64(0x00FFFFFFFFFFFF00))
+        )
+        if pawns <= 8:
+            bucket = 0
+        elif pawns <= 10:
+            bucket = 1
+        elif pawns <= 12:
+            bucket = 2
+        else:
+            bucket = 3
+        total = _np.int64(0)
+        for j in range(p2):
+            x = acc_uv_i32[j]
+            if x < zero:
+                x = zero
+            elif x > qa:
+                x = qa
+            total += _np.int64(_np.int32(Wo_pair_i16[bucket, j]) * (x * x))
+        logit64 = float(bo_f32[bucket]) + float(total) * float(sparse_scale)
+        if logit64 >= 0.0:
+            return 1.0 / (1.0 + math.exp(-logit64))
+        exp_val = math.exp(logit64)
+        return exp_val / (1.0 + exp_val)
+
+    @_njit(fastmath=True, cache=True)
+    def _NB_SPARSE_SCRELU_INC_PACKED(
+        us,
+        them,
+        W_pair_i16,
+        Wo_pair_i16,
+        bo_f32,
+        sparse_qa,
+        sparse_scale,
+        active_idx,
+        board_u,
+        board_v,
+        acc_uv_i16,
+        acc_uv_i32,
+        use_i16_acc,
+    ):
+        """Dispatch packed sparse leaf eval to the guarded int16 or int32 path."""
+        if use_i16_acc:
+            return _NB_SPARSE_SCRELU_INC_PACKED_I16(
+                us, them, W_pair_i16, Wo_pair_i16, bo_f32,
+                sparse_qa, sparse_scale, active_idx,
+                board_u, board_v, acc_uv_i16,
+            )
+        return _NB_SPARSE_SCRELU_INC_PACKED_I32(
+            us, them, W_pair_i16, Wo_pair_i16, bo_f32,
+            sparse_qa, sparse_scale, active_idx,
+            board_u, board_v, acc_uv_i32,
+        )
 
     @_njit(fastmath=True, cache=True)
     def _NB_SPARSE_SCRELU_INC_Q16(
@@ -5182,6 +5411,11 @@ if _njit is not None:
         acc_opp_mirror_stack,
         sparse_qa,
         sparse_scale,
+        W_sparse_pair_i16,
+        Wo_sparse_pair_i16,
+        scratch_acc_uv_i16,
+        scratch_acc_uv_i32,
+        sparse_use_i16_acc,
         tt_keys,
         tt_depths,
         tt_flags,
@@ -5366,16 +5600,16 @@ if _njit is not None:
                             raw = leaf_vals[li]
                         else:
                             if model_kind == 3:
-                                raw = _NB_SPARSE_SCRELU_INC_Q16(
+                                raw = _NB_SPARSE_SCRELU_INC_PACKED(
                                     us, them,
-                                    W_sparse_f32, W_sparse_mirror_f32,
-                                    Wo_sparse_f32, bo_sparse_f32,
-                                    sparse_qa, sparse_scale,
+                                    W_sparse_pair_i16, Wo_sparse_pair_i16,
+                                    bo_sparse_f32, sparse_qa, sparse_scale,
                                     scratch_nz_idx,
                                     acc_us_stack[sp],
                                     acc_us_mirror_stack[sp],
-                                    scratch_acc_f32,
-                                    scratch_nz_val,
+                                    scratch_acc_uv_i16,
+                                    scratch_acc_uv_i32,
+                                    sparse_use_i16_acc,
                                 )
                             else:
                                 _NB_FILL_FEATURES(
@@ -5422,16 +5656,16 @@ if _njit is not None:
                         raw = leaf_vals[li]
                     else:
                         if model_kind == 3:
-                            raw = _NB_SPARSE_SCRELU_INC_Q16(
+                            raw = _NB_SPARSE_SCRELU_INC_PACKED(
                                 us, them,
-                                W_sparse_f32, W_sparse_mirror_f32,
-                                Wo_sparse_f32, bo_sparse_f32,
-                                sparse_qa, sparse_scale,
+                                W_sparse_pair_i16, Wo_sparse_pair_i16,
+                                bo_sparse_f32, sparse_qa, sparse_scale,
                                 scratch_nz_idx,
                                 acc_us_stack[sp],
                                 acc_us_mirror_stack[sp],
-                                scratch_acc_f32,
-                                scratch_nz_val,
+                                scratch_acc_uv_i16,
+                                scratch_acc_uv_i32,
+                                sparse_use_i16_acc,
                             )
                         else:
                             _NB_FILL_FEATURES(us, them, ep, scratch_feats)
@@ -5482,16 +5716,16 @@ if _njit is not None:
                         raw = leaf_vals[li]
                     else:
                         if model_kind == 3:
-                            raw = _NB_SPARSE_SCRELU_INC_Q16(
+                            raw = _NB_SPARSE_SCRELU_INC_PACKED(
                                 us, them,
-                                W_sparse_f32, W_sparse_mirror_f32,
-                                Wo_sparse_f32, bo_sparse_f32,
-                                sparse_qa, sparse_scale,
+                                W_sparse_pair_i16, Wo_sparse_pair_i16,
+                                bo_sparse_f32, sparse_qa, sparse_scale,
                                 scratch_nz_idx,
                                 acc_us_stack[sp],
                                 acc_us_mirror_stack[sp],
-                                scratch_acc_f32,
-                                scratch_nz_val,
+                                scratch_acc_uv_i16,
+                                scratch_acc_uv_i32,
+                                sparse_use_i16_acc,
                             )
                         else:
                             _NB_FILL_FEATURES(us, them, ep, scratch_feats)
@@ -5953,6 +6187,11 @@ if _njit is not None:
         acc_opp_mirror_stack,
         sparse_qa,
         sparse_scale,
+        W_sparse_pair_i16,
+        Wo_sparse_pair_i16,
+        scratch_acc_uv_i16,
+        scratch_acc_uv_i32,
+        sparse_use_i16_acc,
         tt_keys,
         tt_depths,
         tt_flags,
@@ -6064,6 +6303,9 @@ if _njit is not None:
                                 acc_us_mirror_stack,
                                 acc_opp_mirror_stack,
                                 sparse_qa, sparse_scale,
+                                W_sparse_pair_i16, Wo_sparse_pair_i16,
+                                scratch_acc_uv_i16, scratch_acc_uv_i32,
+                                sparse_use_i16_acc,
                                 tt_keys, tt_depths, tt_flags, tt_values,
                                 tt_moves, leaf_keys, leaf_vals, history,
                                 control, moves_stack, tmp_feats, scratch_h1,
@@ -6095,6 +6337,9 @@ if _njit is not None:
                                 acc_us_mirror_stack,
                                 acc_opp_mirror_stack,
                                 sparse_qa, sparse_scale,
+                                W_sparse_pair_i16, Wo_sparse_pair_i16,
+                                scratch_acc_uv_i16, scratch_acc_uv_i32,
+                                sparse_use_i16_acc,
                                 tt_keys, tt_depths, tt_flags, tt_values,
                                 tt_moves, leaf_keys, leaf_vals, history,
                                 control, moves_stack, tmp_feats, scratch_h1,
@@ -6137,6 +6382,9 @@ if _njit is not None:
                                         acc_us_mirror_stack,
                                         acc_opp_mirror_stack,
                                         sparse_qa, sparse_scale,
+                                        W_sparse_pair_i16, Wo_sparse_pair_i16,
+                                        scratch_acc_uv_i16, scratch_acc_uv_i32,
+                                        sparse_use_i16_acc,
                                         tt_keys, tt_depths, tt_flags,
                                         tt_values, tt_moves, leaf_keys,
                                         leaf_vals, history, control,
@@ -6242,6 +6490,11 @@ if _njit is not None:
         acc_opp_mirror_stack,
         sparse_qa,
         sparse_scale,
+        W_sparse_pair_i16,
+        Wo_sparse_pair_i16,
+        scratch_acc_uv_i16,
+        scratch_acc_uv_i32,
+        sparse_use_i16_acc,
         tt_keys,
         tt_depths,
         tt_flags,
@@ -6320,6 +6573,9 @@ if _njit is not None:
                     acc_us_mirror_stack,
                     acc_opp_mirror_stack,
                     sparse_qa, sparse_scale,
+                    W_sparse_pair_i16, Wo_sparse_pair_i16,
+                    scratch_acc_uv_i16, scratch_acc_uv_i32,
+                    sparse_use_i16_acc,
                     tt_keys, tt_depths, tt_flags, tt_values, tt_moves,
                     leaf_keys, leaf_vals, history, control, moves_stack,
                     tmp_feats, scratch_h1, scratch_acc, scratch_acc_f32,
@@ -6469,6 +6725,22 @@ if _njit is not None:
                 self.sparse_mirror_idx = _np.asarray(
                     SPARSE_MIRROR_INDEX, dtype=_np.int32
                 )
+                half = int(model.half_hidden)
+                self.W_sparse_pair_i16 = _np.ascontiguousarray(
+                    _np.concatenate(
+                        [self.W_sparse_f32, self.W_sparse_mirror_f32], axis=1
+                    )
+                )
+                self.Wo_sparse_pair_i16 = _np.ascontiguousarray(
+                    _np.concatenate(
+                        [self.Wo_sparse_f32, self.Wo_sparse_f32], axis=1
+                    )
+                )
+                self.scratch_acc_uv_i16 = _np.empty(2 * half, dtype=_np.int16)
+                self.scratch_acc_uv_i32 = _np.empty(2 * half, dtype=_np.int32)
+                self.sparse_use_i16_acc = _sparse_i16_acc_is_safe(
+                    self.W_sparse_pair_i16, self.b_sparse_f32, half, qa
+                )
                 self.W_h = _np.zeros((1, 1), dtype=_np.float64)
                 self.W_hT = _np.zeros((1, 1), dtype=_np.float64)
                 self.b_h = _np.zeros(1, dtype=_np.float64)
@@ -6481,7 +6753,6 @@ if _njit is not None:
                 self.W_o_f32 = _np.zeros(1, dtype=_np.float32)
                 self.scratch_h1 = _np.empty(1, dtype=_np.float64)
                 self.scratch_acc = _np.empty(1, dtype=_np.float64)
-                half = int(model.half_hidden)
                 self.scratch_acc_f32 = _np.empty(half, dtype=_np.int32)
                 self.scratch_nz_idx = _np.empty(
                     SPARSE_FEATURE_DIM, dtype=_np.int32
@@ -6595,6 +6866,11 @@ if _njit is not None:
                 )
                 self.sparse_qa = _np.int32(0)
                 self.sparse_scale = _np.float64(1.0)
+                self.W_sparse_pair_i16 = _np.zeros((1, 2), dtype=_np.int16)
+                self.Wo_sparse_pair_i16 = _np.zeros((1, 2), dtype=_np.int16)
+                self.scratch_acc_uv_i16 = _np.empty(2, dtype=_np.int16)
+                self.scratch_acc_uv_i32 = _np.empty(2, dtype=_np.int32)
+                self.sparse_use_i16_acc = False
             if is_sparse:
                 self.b_o = 0.0
             else:
@@ -6666,6 +6942,11 @@ if _njit is not None:
                 self.acc_opp_mirror_stack,
                 self.sparse_qa,
                 self.sparse_scale,
+                self.W_sparse_pair_i16,
+                self.Wo_sparse_pair_i16,
+                self.scratch_acc_uv_i16,
+                self.scratch_acc_uv_i32,
+                self.sparse_use_i16_acc,
                 self.tt_keys,
                 self.tt_depths,
                 self.tt_flags,
@@ -6739,6 +7020,11 @@ if _njit is not None:
                 self.acc_opp_mirror_stack,
                 self.sparse_qa,
                 self.sparse_scale,
+                self.W_sparse_pair_i16,
+                self.Wo_sparse_pair_i16,
+                self.scratch_acc_uv_i16,
+                self.scratch_acc_uv_i32,
+                self.sparse_use_i16_acc,
                 self.tt_keys,
                 self.tt_depths,
                 self.tt_flags,
@@ -6793,6 +7079,11 @@ if _njit is not None:
                 self.acc_opp_mirror_stack,
                 self.sparse_qa,
                 self.sparse_scale,
+                self.W_sparse_pair_i16,
+                self.Wo_sparse_pair_i16,
+                self.scratch_acc_uv_i16,
+                self.scratch_acc_uv_i32,
+                self.sparse_use_i16_acc,
                 self.tt_keys,
                 self.tt_depths,
                 self.tt_flags,

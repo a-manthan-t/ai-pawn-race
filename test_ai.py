@@ -2980,6 +2980,125 @@ class GameplayIntegrationTest(unittest.TestCase):
         mv = backend._decode_move_checked(u, t, 0, int(mc2))
         self.assertIsNotNone(mv)
 
+    def test_packed_sparse_overflow_guard_and_parity(self) -> None:
+        if ai.NumbaPlayBackend is None:
+            self.skipTest("Numba is not available")
+        import numpy as np
+
+        model = ai.SparseSCReLUNetwork.load(ai.DEFAULT_MODEL_PATH)
+        backend = ai.NumbaPlayBackend(model, discount=0.98)
+        self.assertTrue(backend._exact_ready_event.wait(30.0))
+        self.assertTrue(backend.sparse_use_i16_acc)
+
+        # Legal 14-pawn 4x4-minus-corners board activates 36 pair608 features.
+        us_36 = sum(
+            1 << (r * 8 + f)
+            for r in (1, 2)
+            for f in range(4)
+            if not (r == 1 and f == 0)
+        )
+        them_36 = sum(
+            1 << (r * 8 + f)
+            for r in (3, 4)
+            for f in range(4)
+            if not (r == 4 and f == 3)
+        )
+        pair_idx = [
+            i
+            for i in ai.sparse_feature_indices(us_36, them_36, 0)
+            if i >= ai.SPARSE_PAIR_OFFSET
+        ]
+        self.assertEqual(len(pair_idx), 36)
+        for weight in (1100, -1100):
+            w_adv = np.zeros((ai.SPARSE_FEATURE_DIM, 2), dtype=np.int16)
+            for i in pair_idx:
+                w_adv[i, 0] = weight
+            b_adv = np.zeros(1, dtype=np.int16)
+            self.assertFalse(ai._sparse_i16_acc_is_safe(w_adv, b_adv, 1, 255))
+        self.assertFalse(
+            ai._sparse_i16_acc_is_safe(
+                backend.W_sparse_pair_i16,
+                backend.b_sparse_f32,
+                model.half_hidden,
+                32768,
+            )
+        )
+
+        # Exact parity between PACKED_I16, PACKED_I32, and Q16 on boundary boards.
+        states = (
+            (us_36, them_36, 0),
+            (1 << 8, 1 << 55, 0),
+            (0x0000000000007F00, 0x007E000000000000, 0),
+            (0x000000000000FE00, 0x00BF000000000000, 0),
+            (0x0000000000000000, 1 << 48, 0),
+        )
+        for us, them, ep in states:
+            buf = np.empty(ai.SPARSE_FEATURE_DIM, dtype=np.int32)
+            nnz = ai._NB_SPARSE_ACTIVE_INDICES(
+                np.uint64(us), np.uint64(them), buf
+            )
+            self.assertEqual(
+                set(int(x) for x in buf[:nnz]),
+                set(ai.sparse_feature_indices(us, them, ep)),
+            )
+            ai._NB_ACC_INIT(
+                np.uint64(us), np.uint64(them),
+                backend.W_sparse_f32, backend.b_sparse_f32,
+                backend.acc_us_stack[0], backend.acc_opp_stack[0],
+            )
+            ai._NB_ACC_INIT(
+                np.uint64(us), np.uint64(them),
+                backend.W_sparse_mirror_f32, backend.b_sparse_f32,
+                backend.acc_us_mirror_stack[0], backend.acc_opp_mirror_stack[0],
+            )
+            p_ref = ai._NB_SPARSE_SCRELU_INC_Q16(
+                np.uint64(us), np.uint64(them),
+                backend.W_sparse_f32, backend.W_sparse_mirror_f32,
+                backend.Wo_sparse_f32, backend.bo_sparse_f32,
+                backend.sparse_qa, backend.sparse_scale,
+                backend.scratch_nz_idx,
+                backend.acc_us_stack[0], backend.acc_us_mirror_stack[0],
+                backend.scratch_acc_f32, backend.scratch_nz_val,
+            )
+            p_i16 = ai._NB_SPARSE_SCRELU_INC_PACKED_I16(
+                np.uint64(us), np.uint64(them),
+                backend.W_sparse_pair_i16, backend.Wo_sparse_pair_i16,
+                backend.bo_sparse_f32, backend.sparse_qa, backend.sparse_scale,
+                backend.scratch_nz_idx,
+                backend.acc_us_stack[0], backend.acc_us_mirror_stack[0],
+                backend.scratch_acc_uv_i16,
+            )
+            p_i32 = ai._NB_SPARSE_SCRELU_INC_PACKED_I32(
+                np.uint64(us), np.uint64(them),
+                backend.W_sparse_pair_i16, backend.Wo_sparse_pair_i16,
+                backend.bo_sparse_f32, backend.sparse_qa, backend.sparse_scale,
+                backend.scratch_nz_idx,
+                backend.acc_us_stack[0], backend.acc_us_mirror_stack[0],
+                backend.scratch_acc_uv_i32,
+            )
+            p_disp_i16 = ai._NB_SPARSE_SCRELU_INC_PACKED(
+                np.uint64(us), np.uint64(them),
+                backend.W_sparse_pair_i16, backend.Wo_sparse_pair_i16,
+                backend.bo_sparse_f32, backend.sparse_qa, backend.sparse_scale,
+                backend.scratch_nz_idx,
+                backend.acc_us_stack[0], backend.acc_us_mirror_stack[0],
+                backend.scratch_acc_uv_i16, backend.scratch_acc_uv_i32,
+                True,
+            )
+            p_disp_i32 = ai._NB_SPARSE_SCRELU_INC_PACKED(
+                np.uint64(us), np.uint64(them),
+                backend.W_sparse_pair_i16, backend.Wo_sparse_pair_i16,
+                backend.bo_sparse_f32, backend.sparse_qa, backend.sparse_scale,
+                backend.scratch_nz_idx,
+                backend.acc_us_stack[0], backend.acc_us_mirror_stack[0],
+                backend.scratch_acc_uv_i16, backend.scratch_acc_uv_i32,
+                False,
+            )
+            self.assertEqual(p_i16, p_ref)
+            self.assertEqual(p_i32, p_ref)
+            self.assertEqual(p_disp_i16, p_ref)
+            self.assertEqual(p_disp_i32, p_ref)
+
     def test_cli_play_malformed_model_returns_1(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "bad.json"
