@@ -2394,7 +2394,7 @@ class GameplayIntegrationTest(unittest.TestCase):
             default(ai.choose_move, "time_limit"),
             ai.DEFAULT_MOVE_TIME_LIMIT,
         )
-        self.assertEqual(ai.DEFAULT_MOVE_TIME_LIMIT, 3.0)
+        self.assertEqual(ai.DEFAULT_MOVE_TIME_LIMIT, 4.0)
         self.assertTrue(default(ai.make_chooser, "use_numba"))
         self.assertTrue(default(ai.make_chooser, "exact_gate"))
         self.assertEqual(
