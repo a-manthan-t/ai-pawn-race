@@ -259,12 +259,12 @@ with ai.make_chooser(model) as chooser:  # 3s limit + background pondering
 
 ## Demo
 
-Open `game.html` for a browser replay of a 30-ply self-play game from the
-archived `version=4` `180→256→1` hybrid NNUE+v4 SCReLU model using
+Open `game.html` for a browser replay of a 25-ply production self-play game
+from the shipped `version=5` sparse-only symmetric SCReLU model using
 Numba-accelerated search (3s/move, 2-tier TT, PVS, history, incremental
-accumulator, selective QS/LMR/RFP/FP, ply-5 exact W/L/D + DF-PN gate), 7-ply gap choice, and the
-win-delay penalty. Black chose gaps `AG` (White missing `a`, Black missing
-`g`), and Black won by promoting on `e1` on ply 30.
+quantized board accumulators, selective QS/LMR/RFP/FP, ply-5 exact W/L/D +
+DF-PN gate), and the win-delay penalty. The demo uses gaps `AG` (White
+missing `a`, Black missing `g`), and White won by promoting on `b8` on ply 25.
 
 ## Tests
 
