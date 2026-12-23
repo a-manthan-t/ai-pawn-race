@@ -3226,6 +3226,49 @@ class GameplayIntegrationTest(unittest.TestCase):
         )
         self.assertIn(mv_v6, pr.generate_moves(*states[0]))
 
+    def test_lazy_smp_validation_and_partial_start_cleanup(self) -> None:
+        if ai.NumbaPlayBackend is None:
+            self.skipTest("Numba is not available")
+        from unittest import mock
+
+        model = ai.ValueNetwork.load(ai.DEFAULT_MODEL_PATH)
+        for bad in (0, -1, True, False, 1.5, "3"):
+            with self.assertRaises(ValueError):
+                ai.NumbaPlayBackend(model, discount=0.98, threads=bad)  # type: ignore[arg-type]
+
+        bk = ai.NumbaPlayBackend(model, discount=0.98, threads=3)
+        self.assertEqual(bk.num_threads, 3)
+        self.assertEqual(len(bk._smp_helpers), 2)
+        st = pr.initial_position("c", "f")
+
+        orig_start = threading.Thread.start
+        calls = 0
+
+        def flaky_start(self_th: threading.Thread) -> None:
+            nonlocal calls
+            if self_th.name.startswith("pawnrace-smp-"):
+                calls += 1
+                if calls == 2:
+                    raise RuntimeError("injected thread start failure")
+            orig_start(self_th)
+
+        with mock.patch.object(threading.Thread, "start", flaky_start):
+            with self.assertRaises(RuntimeError):
+                bk.choose_move(
+                    *st, max_depth=None, time_limit=0.5, stop_event=None
+                )
+        leaked = [
+            t
+            for t in threading.enumerate()
+            if t.name.startswith("pawnrace-smp-")
+        ]
+        self.assertEqual(leaked, [])
+
+        mv = bk.choose_move(
+            *st, max_depth=None, time_limit=0.05, stop_event=None
+        )
+        self.assertIn(mv, pr.generate_moves(*st))
+
     def test_cli_play_malformed_model_returns_1(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "bad.json"

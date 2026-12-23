@@ -49,6 +49,7 @@ NNUE_FEATURE_DIM = 96
 HYBRID_FEATURE_DIM = NNUE_FEATURE_DIM + FEATURE_DIM
 DEFAULT_SEARCH_DEPTH: int | None = None
 DEFAULT_GAP_SEARCH_DEPTH = 7
+DEFAULT_SEARCH_THREADS = max(1, (os.cpu_count() or 2) // 2 - 1)
 DEFAULT_WIN_DELAY_PENALTY = 0.02
 DEFAULT_MOVE_TIME_LIMIT = 3.0
 DEFAULT_PONDER_MAX_DEPTH: int | None = None
@@ -5907,6 +5908,20 @@ if _njit is not None:
             s_us, s_them, s_ep, s_kind, s_th_pn, s_th_dn, s_num, s_best_idx,
         )
 
+    @_njit(inline="always")
+    def _NB_TT_CHECKSUM(val, move_code, depth8, flag8):
+        """Probabilistic lockless Stockfish-style XOR checksum for TT slots."""
+        return _np.float64(val).view(_np.uint64) ^ (
+            (_np.uint64(_np.uint32(move_code)) << _np.uint64(16))
+            | (_np.uint64(_np.uint8(depth8)) << _np.uint64(8))
+            | _np.uint64(_np.uint8(flag8))
+        )
+
+    @_njit(inline="always")
+    def _NB_LEAF_CHECKSUM(val):
+        """Probabilistic lockless XOR checksum for leaf-cache entries."""
+        return _np.float64(val).view(_np.uint64)
+
     @_njit(nogil=True, cache=True)
     def _NB_SEARCH_ITER(
         root_us,
@@ -6078,12 +6093,18 @@ if _njit is not None:
                     if mode == 0 and depth > 0:
                         for slot in range(2):
                             idx = bucket + slot
-                            if tt_keys[idx] == tt_key:
+                            _tk_raw = tt_keys[idx]
+                            _td = tt_depths[idx]
+                            _tf = tt_flags[idx]
+                            _tv = tt_values[idx]
+                            _tm = tt_moves[idx]
+                            _chk = _NB_TT_CHECKSUM(_tv, _tm, _td, _tf)
+                            if (_tk_raw ^ _chk) == tt_key:
                                 if tt_move_code < _np.int32(0):
-                                    tt_move_code = tt_moves[idx]
-                                if tt_depths[idx] >= depth:
-                                    tt_flag = tt_flags[idx]
-                                    tt_value = tt_values[idx]
+                                    tt_move_code = _tm
+                                if _td >= depth:
+                                    tt_flag = _tf
+                                    tt_value = _tv
                                     if tt_flag == _np.int8(0):
                                         result = tt_value
                                         immediate = True
@@ -6124,8 +6145,9 @@ if _njit is not None:
                 if not immediate and mode == 0 and depth <= 0:
                     if sp >= max_sp:
                         li = _np.int64(tt_key & leaf_mask)
-                        if leaf_keys[li] == tt_key:
-                            raw = leaf_vals[li]
+                        _lv = leaf_vals[li]
+                        if (leaf_keys[li] ^ _NB_LEAF_CHECKSUM(_lv)) == tt_key:
+                            raw = _lv
                         else:
                             if model_kind == 4:
                                 raw = _NB_SPARSE_V6_PAIRWISE_INC_PACKED(
@@ -6180,8 +6202,8 @@ if _njit is not None:
                                 raw = 1e-12
                             elif raw > _NEXTAFTER_1:
                                 raw = _NEXTAFTER_1
-                            leaf_keys[li] = tt_key
                             leaf_vals[li] = raw
+                            leaf_keys[li] = tt_key ^ _NB_LEAF_CHECKSUM(raw)
                         result = proven_lb if proven_lb > raw else raw
                         immediate = True
                     else:
@@ -6192,8 +6214,9 @@ if _njit is not None:
                         storable = False
                 if not immediate and mode == 1:
                     li = _np.int64(tt_key & leaf_mask)
-                    if leaf_keys[li] == tt_key:
-                        raw = leaf_vals[li]
+                    _lv = leaf_vals[li]
+                    if (leaf_keys[li] ^ _NB_LEAF_CHECKSUM(_lv)) == tt_key:
+                        raw = _lv
                     else:
                         if model_kind == 4:
                             raw = _NB_SPARSE_V6_PAIRWISE_INC_PACKED(
@@ -6246,8 +6269,8 @@ if _njit is not None:
                             raw = 1e-12
                         elif raw > _NEXTAFTER_1:
                             raw = _NEXTAFTER_1
-                        leaf_keys[li] = tt_key
                         leaf_vals[li] = raw
+                        leaf_keys[li] = tt_key ^ _NB_LEAF_CHECKSUM(raw)
                     static_ev = proven_lb if proven_lb > raw else raw
                     has_ev = True
                     if static_ev >= beta or depth <= 0 or sp >= max_sp:
@@ -6264,8 +6287,9 @@ if _njit is not None:
                     and (depth == 1 or depth == 2)
                 ):
                     li = _np.int64(tt_key & leaf_mask)
-                    if leaf_keys[li] == tt_key:
-                        raw = leaf_vals[li]
+                    _lv = leaf_vals[li]
+                    if (leaf_keys[li] ^ _NB_LEAF_CHECKSUM(_lv)) == tt_key:
+                        raw = _lv
                     else:
                         if model_kind == 4:
                             raw = _NB_SPARSE_V6_PAIRWISE_INC_PACKED(
@@ -6318,8 +6342,8 @@ if _njit is not None:
                             raw = 1e-12
                         elif raw > _NEXTAFTER_1:
                             raw = _NEXTAFTER_1
-                        leaf_keys[li] = tt_key
                         leaf_vals[li] = raw
+                        leaf_keys[li] = tt_key ^ _NB_LEAF_CHECKSUM(raw)
                     static_ev = raw
                     has_ev = True
                     rfp_m = _NB_RFP_D1 if depth == 1 else _NB_RFP_D2
@@ -6626,35 +6650,46 @@ if _njit is not None:
                         s0 = f_tt_index[sp]
                         s1 = s0 + 1
                         d8 = _np.int8(depth if depth <= 127 else 127)
-                        if tt_keys[s0] == tt_key:
-                            if d8 > tt_depths[s0] or (
-                                d8 == tt_depths[s0]
+                        _s0_raw = tt_keys[s0]
+                        _s0_d = tt_depths[s0]
+                        _s0_f = tt_flags[s0]
+                        _s0_v = tt_values[s0]
+                        _s0_m = tt_moves[s0]
+                        _s0_chk = _NB_TT_CHECKSUM(_s0_v, _s0_m, _s0_d, _s0_f)
+                        _s0_key = _s0_raw ^ _s0_chk
+                        _new_chk = _NB_TT_CHECKSUM(
+                            best, move_code_out, d8, tt_flag
+                        )
+                        if _s0_key == tt_key:
+                            if d8 > _s0_d or (
+                                d8 == _s0_d
                                 and (
                                     tt_flag == _np.int8(0)
-                                    or tt_flags[s0] != _np.int8(0)
+                                    or _s0_f != _np.int8(0)
                                 )
                             ):
                                 tt_depths[s0] = d8
                                 tt_flags[s0] = tt_flag
                                 tt_values[s0] = best
                                 tt_moves[s0] = move_code_out
-                        elif tt_keys[s0] == _NB_U64_0 or d8 >= tt_depths[s0]:
-                            tt_keys[s1] = tt_keys[s0]
-                            tt_depths[s1] = tt_depths[s0]
-                            tt_flags[s1] = tt_flags[s0]
-                            tt_values[s1] = tt_values[s0]
-                            tt_moves[s1] = tt_moves[s0]
-                            tt_keys[s0] = tt_key
+                                tt_keys[s0] = tt_key ^ _new_chk
+                        elif _s0_d == _np.int8(0) or d8 >= _s0_d:
+                            tt_depths[s1] = _s0_d
+                            tt_flags[s1] = _s0_f
+                            tt_values[s1] = _s0_v
+                            tt_moves[s1] = _s0_m
+                            tt_keys[s1] = _s0_raw
                             tt_depths[s0] = d8
                             tt_flags[s0] = tt_flag
                             tt_values[s0] = best
                             tt_moves[s0] = move_code_out
+                            tt_keys[s0] = tt_key ^ _new_chk
                         else:
-                            tt_keys[s1] = tt_key
                             tt_depths[s1] = d8
                             tt_flags[s1] = tt_flag
                             tt_values[s1] = best
                             tt_moves[s1] = move_code_out
+                            tt_keys[s1] = tt_key ^ _new_chk
                 if sp == 0:
                     node_tick[0] = ticks
                     return best
@@ -7184,15 +7219,140 @@ if _njit is not None:
                 break
         return last_score, completed
 
+    @_njit(nogil=True, cache=True)
+    def _NB_SMP_HELPER_LOOP(
+        us,
+        them,
+        ep,
+        start_depth,
+        step_depth,
+        max_depth,
+        discount,
+        model_kind,
+        W_h, b_h, W_hT, W_h2, b_h2, W_o, b_o,
+        W_hT_f32, W_v4_f32, b_h_f32, W_o_f32, b_o_f32,
+        W_sparse_f32, b_sparse_f32, Wo_sparse_f32, bo_sparse_f32,
+        sparse_mirror_idx, W_sparse_mirror_f32,
+        acc_us_mirror_stack, acc_opp_mirror_stack,
+        sparse_qa, sparse_scale,
+        W_sparse_pair_i16, Wo_sparse_pair_i16,
+        scratch_acc_uv_i16, scratch_acc_uv_i32, sparse_use_i16_acc,
+        tt_keys, tt_depths, tt_flags, tt_values, tt_moves,
+        leaf_keys, leaf_vals, history, control, moves_stack,
+        tmp_feats, scratch_h1, scratch_acc, scratch_acc_f32,
+        scratch_nz_idx, scratch_nz_val, acc_us_stack, acc_opp_stack,
+    ):
+        """Run a staggered Lazy SMP helper search populating shared TT/leaf."""
+        max_stack = moves_stack.shape[0]
+        f_us = _np.empty(max_stack, dtype=_np.uint64)
+        f_them = _np.empty(max_stack, dtype=_np.uint64)
+        f_ep = _np.empty(max_stack, dtype=_np.uint64)
+        f_depth = _np.empty(max_stack, dtype=_np.int64)
+        f_alpha = _np.empty(max_stack, dtype=_np.float64)
+        f_beta = _np.empty(max_stack, dtype=_np.float64)
+        f_alpha_orig = _np.empty(max_stack, dtype=_np.float64)
+        f_beta_orig = _np.empty(max_stack, dtype=_np.float64)
+        f_best = _np.empty(max_stack, dtype=_np.float64)
+        f_best_from = _np.empty(max_stack, dtype=_np.uint64)
+        f_best_to = _np.empty(max_stack, dtype=_np.uint64)
+        f_best_flags = _np.empty(max_stack, dtype=_np.uint64)
+        f_num_moves = _np.empty(max_stack, dtype=_np.int64)
+        f_move_idx = _np.empty(max_stack, dtype=_np.int64)
+        f_tt_key = _np.empty(max_stack, dtype=_np.uint64)
+        f_tt_index = _np.empty(max_stack, dtype=_np.int64)
+        f_storable = _np.empty(max_stack, dtype=_np.int8)
+        f_proven_lb = _np.empty(max_stack, dtype=_np.float64)
+        f_is_null = _np.empty(max_stack, dtype=_np.int8)
+        f_mode = _np.empty(max_stack, dtype=_np.int8)
+        f_is_pv = _np.empty(max_stack, dtype=_np.int8)
+        f_static_ev = _np.empty(max_stack, dtype=_np.float64)
+        f_has_ev = _np.empty(max_stack, dtype=_np.int8)
+        f_pruned = _np.empty(max_stack, dtype=_np.int8)
+        node_tick = _np.zeros(1, dtype=_np.int64)
+        remaining_bound = _NB_REMAINING_BOUND(us, them)
+        last_score = 0.5
+        depth = start_depth
+        while depth <= max_depth and control[0] == 0.0:
+            if depth >= 3:
+                delta = 0.06
+                low = max(0.0, last_score - delta)
+                high = min(1.0, last_score + delta)
+            else:
+                delta = 1.0
+                low = 0.0
+                high = 1.0
+            score = -1.0
+            while control[0] == 0.0:
+                score = _NB_SEARCH_ITER(
+                    us, them, ep, depth, low, high, discount, model_kind,
+                    W_h, b_h, W_hT, W_h2, b_h2, W_o, b_o,
+                    W_hT_f32, W_v4_f32, b_h_f32, W_o_f32, b_o_f32,
+                    W_sparse_f32, b_sparse_f32,
+                    Wo_sparse_f32, bo_sparse_f32,
+                    sparse_mirror_idx, W_sparse_mirror_f32,
+                    acc_us_mirror_stack, acc_opp_mirror_stack,
+                    sparse_qa, sparse_scale,
+                    W_sparse_pair_i16, Wo_sparse_pair_i16,
+                    scratch_acc_uv_i16, scratch_acc_uv_i32,
+                    sparse_use_i16_acc,
+                    tt_keys, tt_depths, tt_flags, tt_values, tt_moves,
+                    leaf_keys, leaf_vals, history, control, moves_stack,
+                    tmp_feats, scratch_h1, scratch_acc, scratch_acc_f32,
+                    scratch_nz_idx, scratch_nz_val,
+                    acc_us_stack, acc_opp_stack,
+                    f_us, f_them, f_ep, f_depth, f_alpha, f_beta,
+                    f_alpha_orig, f_beta_orig, f_best, f_best_from,
+                    f_best_to, f_best_flags, f_num_moves, f_move_idx,
+                    f_tt_key, f_tt_index, f_storable, f_proven_lb,
+                    f_is_null, f_mode, f_is_pv, f_static_ev, f_has_ev,
+                    f_pruned, node_tick,
+                )
+                if score < 0.0:
+                    break
+                if low > 0.0 and score <= low:
+                    delta *= 2.5
+                    if delta > 0.4:
+                        low = 0.0
+                        high = 1.0
+                    else:
+                        low = max(0.0, last_score - delta)
+                    continue
+                if high < 1.0 and score >= high:
+                    delta *= 2.5
+                    if delta > 0.4:
+                        low = 0.0
+                        high = 1.0
+                    else:
+                        high = min(1.0, last_score + delta)
+                    continue
+                break
+            if score < 0.0:
+                break
+            last_score = score
+            if depth >= remaining_bound or score >= 1.0 or score <= 0.0:
+                break
+            depth += step_depth
+
     class NumbaPlayBackend:
         """Persistent Numba tables and cancellation plumbing for one chooser."""
 
-        def __init__(self, model: Model, *, discount: float) -> None:
+        def __init__(
+            self,
+            model: Model,
+            *,
+            discount: float,
+            threads: int | None = None,
+        ) -> None:
             """Allocate persistent tables and warm up the compiled kernels.
 
-            ``discount`` must be a finite number in ``(0, 1]``.  One backend is
-            intended for one serialized search stream (own turns and pondering are
-            coordinated by the owner's table lock); do not search it concurrently.
+            ``discount`` must be a finite number in ``(0, 1]``. ``threads``
+            sets the Lazy SMP worker count for unbounded/time-limited live
+            searches (defaults to ``DEFAULT_SEARCH_THREADS`` when ``None``).
+            One backend serializes top-level calls; helpers share only the
+            lockless XOR-checksummed TT and leaf tables.
+
+            Raises:
+                ValueError: If ``discount`` or ``threads`` is invalid.
             """
             if not _ensure_numba_play_helpers():
                 raise RuntimeError("Numba play helpers are unavailable")
@@ -7553,6 +7713,41 @@ if _njit is not None:
                 (_NB_PLAY_STACK_DEPTH, 64, 3), dtype=_np.uint64
             )
             self.tmp_feats = _np.empty(_NB_FEATURE_DIM, dtype=_np.float64)
+            if threads is None:
+                n_threads = DEFAULT_SEARCH_THREADS
+            else:
+                if isinstance(threads, bool) or not isinstance(threads, int) or threads < 1:
+                    raise ValueError("threads must be a positive integer")
+                n_threads = threads
+            self.num_threads = n_threads
+            self._smp_helpers: list[dict[str, object]] = []
+            for _ in range(n_threads - 1):
+                self._smp_helpers.append(
+                    {
+                        "history": _np.zeros(4096, dtype=_np.int32),
+                        "moves_stack": _np.empty_like(self.moves_stack),
+                        "tmp_feats": _np.empty_like(self.tmp_feats),
+                        "scratch_h1": _np.empty_like(self.scratch_h1),
+                        "scratch_acc": _np.empty_like(self.scratch_acc),
+                        "scratch_acc_f32": _np.empty_like(self.scratch_acc_f32),
+                        "scratch_nz_idx": _np.empty_like(self.scratch_nz_idx),
+                        "scratch_nz_val": _np.empty_like(self.scratch_nz_val),
+                        "acc_us_stack": _np.empty_like(self.acc_us_stack),
+                        "acc_opp_stack": _np.empty_like(self.acc_opp_stack),
+                        "acc_us_mirror_stack": _np.empty_like(
+                            self.acc_us_mirror_stack
+                        ),
+                        "acc_opp_mirror_stack": _np.empty_like(
+                            self.acc_opp_mirror_stack
+                        ),
+                        "scratch_acc_uv_i16": _np.empty_like(
+                            self.scratch_acc_uv_i16
+                        ),
+                        "scratch_acc_uv_i32": _np.empty_like(
+                            self.scratch_acc_uv_i32
+                        ),
+                    }
+                )
             self.last_completed_depth = 0
             self.last_exact_move = False
             self._exact_tt: tuple[object, ...] | None = None
@@ -7767,6 +7962,33 @@ if _njit is not None:
                 self.acc_us_stack,
                 self.acc_opp_stack,
             )
+            if self._smp_helpers:
+                hs = self._smp_helpers[0]
+                _NB_SMP_HELPER_LOOP(
+                    _NB_U64(1 << 8), _NB_U64(1 << 47), _NB_U64(0),
+                    _np.int64(1), _np.int64(1), _np.int64(1),
+                    _np.float64(self.discount), self.model_kind,
+                    self.W_h, self.b_h, self.W_hT, self.W_h2, self.b_h2,
+                    self.W_o, self.b_o, self.W_hT_f32, self.W_v4_f32,
+                    self.b_h_f32, self.W_o_f32, self.b_o_f32,
+                    self.W_sparse_f32, self.b_sparse_f32,
+                    self.Wo_sparse_f32, self.bo_sparse_f32,
+                    self.sparse_mirror_idx, self.W_sparse_mirror_f32,
+                    hs["acc_us_mirror_stack"], hs["acc_opp_mirror_stack"],
+                    self.sparse_qa, self.sparse_scale,
+                    self.W_sparse_pair_i16, self.Wo_sparse_pair_i16,
+                    hs["scratch_acc_uv_i16"], hs["scratch_acc_uv_i32"],
+                    self.sparse_use_i16_acc,
+                    self.tt_keys, self.tt_depths, self.tt_flags,
+                    self.tt_values, self.tt_moves,
+                    self.leaf_keys, self.leaf_vals,
+                    hs["history"], control,
+                    hs["moves_stack"], hs["tmp_feats"],
+                    hs["scratch_h1"], hs["scratch_acc"],
+                    hs["scratch_acc_f32"], hs["scratch_nz_idx"],
+                    hs["scratch_nz_val"],
+                    hs["acc_us_stack"], hs["acc_opp_stack"],
+                )
 
         def _ensure_exact_scratch(self) -> tuple[object, ...]:
             if self._exact_scratch is None:
@@ -8243,9 +8465,76 @@ if _njit is not None:
                         return exact_move
                     if exact_res == 0 and exact_move is not None:
                         proven_draw_move = exact_move
-                move, _completed = self._run_kernel(
-                    us, them, ep, depth_limit, control
-                )
+                smp_threads: list[threading.Thread] = []
+                smp_control: object | None = None
+                try:
+                    if (
+                        self._smp_helpers
+                        and max_depth is None
+                        and control[0] == 0.0
+                    ):
+                        smp_control = _np.zeros(1, dtype=_np.float64)
+                        stagger = ((2, 1), (1, 2), (2, 2))
+                        for hi, hs in enumerate(self._smp_helpers):
+                            sd, st = stagger[hi % len(stagger)]
+
+                            def _run_helper(
+                                ws: dict[str, object] = hs,
+                                s_d: int = sd,
+                                st_d: int = st,
+                                ctl: object = smp_control,
+                            ) -> None:
+                                _NB_SMP_HELPER_LOOP(
+                                    _NB_U64(us), _NB_U64(them), _NB_U64(ep),
+                                    _np.int64(s_d), _np.int64(st_d),
+                                    _np.int64(depth_limit),
+                                    _np.float64(self.discount),
+                                    self.model_kind,
+                                    self.W_h, self.b_h, self.W_hT,
+                                    self.W_h2, self.b_h2, self.W_o, self.b_o,
+                                    self.W_hT_f32, self.W_v4_f32,
+                                    self.b_h_f32, self.W_o_f32, self.b_o_f32,
+                                    self.W_sparse_f32, self.b_sparse_f32,
+                                    self.Wo_sparse_f32, self.bo_sparse_f32,
+                                    self.sparse_mirror_idx,
+                                    self.W_sparse_mirror_f32,
+                                    ws["acc_us_mirror_stack"],
+                                    ws["acc_opp_mirror_stack"],
+                                    self.sparse_qa, self.sparse_scale,
+                                    self.W_sparse_pair_i16,
+                                    self.Wo_sparse_pair_i16,
+                                    ws["scratch_acc_uv_i16"],
+                                    ws["scratch_acc_uv_i32"],
+                                    self.sparse_use_i16_acc,
+                                    self.tt_keys, self.tt_depths,
+                                    self.tt_flags, self.tt_values,
+                                    self.tt_moves,
+                                    self.leaf_keys, self.leaf_vals,
+                                    ws["history"], ctl,
+                                    ws["moves_stack"], ws["tmp_feats"],
+                                    ws["scratch_h1"], ws["scratch_acc"],
+                                    ws["scratch_acc_f32"],
+                                    ws["scratch_nz_idx"],
+                                    ws["scratch_nz_val"],
+                                    ws["acc_us_stack"], ws["acc_opp_stack"],
+                                )
+
+                            th = threading.Thread(
+                                target=_run_helper,
+                                name=f"pawnrace-smp-{hi + 1}",
+                                daemon=True,
+                            )
+                            smp_threads.append(th)
+                            th.start()
+                    move, _completed = self._run_kernel(
+                        us, them, ep, depth_limit, control
+                    )
+                finally:
+                    if smp_control is not None:
+                        smp_control[0] = 1.0
+                    for th in smp_threads:
+                        if th.ident is not None:
+                            th.join()
                 if (
                     proven_draw_move is not None
                     and move is not None
