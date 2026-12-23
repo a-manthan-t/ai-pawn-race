@@ -25,9 +25,9 @@ class FeatureAndModelTest(unittest.TestCase):
         path = Path(ai.__file__).with_name("ai_model.json")
         self.assertLess(path.stat().st_size, 1_000_000)
         model = ai.ValueNetwork.load(path)
-        self.assertIsInstance(model, ai.SparseSCReLUNetwork)
-        self.assertEqual(model.input_dim, ai.SPARSE_FEATURE_DIM)
-        self.assertEqual(model.hidden_dim, 192)
+        self.assertIsInstance(model, ai.SparsePairwiseNetwork)
+        self.assertEqual(model.input_dim, ai.SPARSE_V6_FEATURE_DIM)
+        self.assertEqual(model.hidden_dim, 256)
         for white_gap in pr.FILES:
             for black_gap in pr.FILES:
                 prediction = ai.evaluate_position(
@@ -2985,7 +2985,21 @@ class GameplayIntegrationTest(unittest.TestCase):
             self.skipTest("Numba is not available")
         import numpy as np
 
-        model = ai.SparseSCReLUNetwork.load(ai.DEFAULT_MODEL_PATH)
+        rng_v5 = np.random.default_rng(11)
+        h_v5 = 16
+        half_v5 = h_v5 // 2
+        model = ai.SparseSCReLUNetwork(
+            input_dim=ai.SPARSE_FEATURE_DIM,
+            hidden_dim=h_v5,
+            input_weights=rng_v5.normal(
+                0.0, 0.2, (ai.SPARSE_FEATURE_DIM, half_v5)
+            ).tolist(),
+            hidden_bias=rng_v5.normal(0.0, 0.1, (half_v5,)).tolist(),
+            output_weights=rng_v5.normal(
+                0.0, 0.25, (ai.SPARSE_PHASE_BUCKETS, half_v5)
+            ).tolist(),
+            output_bias=[0.0] * ai.SPARSE_PHASE_BUCKETS,
+        )
         backend = ai.NumbaPlayBackend(model, discount=0.98)
         self.assertTrue(backend._exact_ready_event.wait(30.0))
         self.assertTrue(backend.sparse_use_i16_acc)
@@ -3098,6 +3112,119 @@ class GameplayIntegrationTest(unittest.TestCase):
             self.assertEqual(p_i32, p_ref)
             self.assertEqual(p_disp_i16, p_ref)
             self.assertEqual(p_disp_i32, p_ref)
+
+    def test_sparse_pairwise_v6_roundtrip_and_parity(self) -> None:
+        if ai.NumbaPlayBackend is None:
+            self.skipTest("Numba is not available")
+        import numpy as np
+
+        rng = np.random.default_rng(19)
+        h = 16
+        half = h // 2
+        pdim = half // 2
+        model = ai.SparsePairwiseNetwork(
+            input_dim=ai.SPARSE_V6_FEATURE_DIM,
+            hidden_dim=h,
+            input_weights=rng.normal(
+                0.0, 0.2, (ai.SPARSE_V6_FEATURE_DIM, half)
+            ).tolist(),
+            hidden_bias=rng.normal(0.0, 0.1, (half,)).tolist(),
+            output_weights=rng.normal(0.0, 0.25, (pdim,)).tolist(),
+            output_bias=0.05,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "v6.json"
+            model.save(path)
+            loaded = ai.ValueNetwork.load(path)
+        self.assertIsInstance(loaded, ai.SparsePairwiseNetwork)
+        backend = ai.NumbaPlayBackend(loaded, discount=0.98)
+        self.assertEqual(int(backend.model_kind), 4)
+        self.assertTrue(backend.sparse_use_i16_acc)
+
+        states = (
+            (0x0000000000007F00, 0x007E000000000000, 0),
+            (0x000000000000FE00, 0x00BF000000000000, 0),
+            (0x0000000000000100, 0x0080000000000000, 0),
+        )
+        for us, them, ep in states:
+            p_py = loaded.predict(ai.position_features_sparse_v6(us, them, ep))
+            ai._NB_ACC_INIT(
+                np.uint64(us), np.uint64(them),
+                backend.W_sparse_f32, backend.b_sparse_f32,
+                backend.acc_us_stack[0], backend.acc_opp_stack[0],
+            )
+            ai._NB_ACC_INIT(
+                np.uint64(us), np.uint64(them),
+                backend.W_sparse_mirror_f32, backend.b_sparse_f32,
+                backend.acc_us_mirror_stack[0], backend.acc_opp_mirror_stack[0],
+            )
+            p_i16 = ai._NB_SPARSE_V6_PAIRWISE_INC_PACKED_I16(
+                np.uint64(us), np.uint64(them),
+                backend.W_sparse_pair_i16, backend.Wo_sparse_pair_i16,
+                backend.bo_sparse_f32, backend.sparse_qa, backend.sparse_scale,
+                backend.scratch_nz_idx,
+                backend.acc_us_stack[0], backend.acc_us_mirror_stack[0],
+                backend.scratch_acc_uv_i16,
+            )
+            p_i32 = ai._NB_SPARSE_V6_PAIRWISE_INC_PACKED_I32(
+                np.uint64(us), np.uint64(them),
+                backend.W_sparse_pair_i16, backend.Wo_sparse_pair_i16,
+                backend.bo_sparse_f32, backend.sparse_qa, backend.sparse_scale,
+                backend.scratch_nz_idx,
+                backend.acc_us_stack[0], backend.acc_us_mirror_stack[0],
+                backend.scratch_acc_uv_i32,
+            )
+            self.assertAlmostEqual(p_i16, p_py, places=12)
+            self.assertAlmostEqual(p_i32, p_py, places=12)
+            # Horizontal-mirror invariance check.
+            def _mirror_files(bb: int) -> int:
+                out = 0
+                for sq in range(64):
+                    if (bb >> sq) & 1:
+                        r, f = divmod(sq, 8)
+                        out |= 1 << (r * 8 + (7 - f))
+                return out
+
+            m_us = _mirror_files(us)
+            m_them = _mirror_files(them)
+            p_mir = loaded.predict(
+                ai.position_features_sparse_v6(m_us, m_them, ep)
+            )
+            self.assertAlmostEqual(p_mir, p_py, places=12)
+
+        # Cover all 8 filerel64 states (0=empty,1=own,2=opp,3=ahead,4=tied,5=behind,6=ram,7=stacked).
+        fr_u = (
+            (1 << (1 * 8 + 1))  # b2 own only (st=1)
+            | (1 << (3 * 8 + 3))  # d4 own ahead vs d6 (st=3)
+            | (1 << (2 * 8 + 4))  # e3 tied vs e6 (st=4)
+            | (1 << (1 * 8 + 5))  # f2 behind vs f4 (st=5)
+            | (1 << (2 * 8 + 6))  # g3 ram vs g4 (st=6)
+            | (1 << (1 * 8 + 7)) | (1 << (2 * 8 + 7))  # h2,h3 stacked vs h7 (st=7)
+        )
+        fr_t = (
+            (1 << (5 * 8 + 2))  # c6 opp only (st=2)
+            | (1 << (5 * 8 + 3))  # d6
+            | (1 << (5 * 8 + 4))  # e6
+            | (1 << (3 * 8 + 5))  # f4
+            | (1 << (3 * 8 + 6))  # g4
+            | (1 << (6 * 8 + 7))  # h7
+        )
+        fr_buf = np.empty(ai.SPARSE_V6_FEATURE_DIM, dtype=np.int32)
+        fr_nnz = ai._NB_APPEND_FILEREL64(
+            np.uint64(fr_u), np.uint64(fr_t), fr_buf, 0
+        )
+        fr_got = {int(x) for x in fr_buf[:fr_nnz]}
+        fr_exp = {
+            i
+            for i in ai.sparse_v6_feature_indices(fr_u, fr_t, 0)
+            if i >= ai.SPARSE_FILEREL_OFFSET
+        }
+        self.assertEqual(fr_got, fr_exp)
+        # End-to-end model_kind == 4 search check.
+        mv_v6 = backend.choose_move(
+            *states[0], max_depth=2, time_limit=None, stop_event=None
+        )
+        self.assertIn(mv_v6, pr.generate_moves(*states[0]))
 
     def test_cli_play_malformed_model_returns_1(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

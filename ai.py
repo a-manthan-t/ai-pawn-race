@@ -118,6 +118,7 @@ MODEL_VERSION = 3
 ONE_LAYER_MODEL_VERSION = 2
 HYBRID_MODEL_VERSION = 4
 SPARSE_MODEL_VERSION = 5
+SPARSE_V6_MODEL_VERSION = 6
 MAX_DIMENSION = 1024
 
 SPARSE_BOARD_OFFSET = 0
@@ -128,6 +129,9 @@ SPARSE_RACE_OFFSET = 255
 SPARSE_PAIR_OFFSET = 317
 SPARSE_PAIRWISE_DIM = 168 + 160 + 140 + 140
 SPARSE_FEATURE_DIM = SPARSE_PAIR_OFFSET + SPARSE_PAIRWISE_DIM
+SPARSE_FILEREL_OFFSET = SPARSE_FEATURE_DIM
+SPARSE_FILEREL_DIM = 64
+SPARSE_V6_FEATURE_DIM = SPARSE_FILEREL_OFFSET + SPARSE_FILEREL_DIM
 SPARSE_PHASE_BUCKETS = 4
 SPARSE_MAX_ACTIVE = 256
 SPARSE_QUANT_QA_MAX = 255
@@ -142,12 +146,14 @@ def _sparse_i16_acc_is_safe(
 ) -> bool:
     """Return True if int16 packed accumulation cannot overflow.
 
-    Assumes ``w_pair_i16`` has shape ``(SPARSE_FEATURE_DIM, 2 * half)`` and
-    ``b_i16`` has shape ``(half,)``, and bounds legal Pawn Race positions
-    (at most 7 pawns per side on ranks 2–7, at most 14 passed pawns, one active
-    feature per material/tactical/race one-hot group, and at most 42 active
-    ``pair608`` features). Also checks ``0 <= qa <= 32767`` and the 4-row
-    partial-sum margin used by the unrolled accumulation loop.
+    Assumes ``w_pair_i16`` has shape ``(SPARSE_FEATURE_DIM, 2 * half)`` (v5) or
+    ``(SPARSE_V6_FEATURE_DIM, 2 * half)`` (v6) and ``b_i16`` has shape
+    ``(half,)``, and bounds legal Pawn Race positions (at most 7 pawns per
+    side on ranks 2–7, at most 14 passed pawns, one active feature per
+    material/tactical/race one-hot group, at most 42 active ``pair608``
+    features, and at most 8 ``filerel64`` features for v6). Also checks
+    ``0 <= qa <= 32767``; every intermediate accumulator or 4-row partial sum
+    stays within ``[-neg_bound, +pos_bound]``.
     """
     if qa < 0 or qa > 32767:
         return False
@@ -190,26 +196,28 @@ def _sparse_i16_acc_is_safe(
         + _top_k_sum(pos[SPARSE_BOARD_OFFSET:own_board_end], 7)
         + _top_k_sum(pos[own_board_end:extra_start], 7)
         + _top_k_sum(pos[extra_start:m0], 14)
-        + _top_k_sum(pos[SPARSE_PAIR_OFFSET:], 42)
+        + _top_k_sum(pos[SPARSE_PAIR_OFFSET:SPARSE_FILEREL_OFFSET], 42)
     )
     neg_bound = (
         _np.maximum(-b_pair, 0)
         + _top_k_sum(neg[SPARSE_BOARD_OFFSET:own_board_end], 7)
         + _top_k_sum(neg[own_board_end:extra_start], 7)
         + _top_k_sum(neg[extra_start:m0], 14)
-        + _top_k_sum(neg[SPARSE_PAIR_OFFSET:], 42)
+        + _top_k_sum(neg[SPARSE_PAIR_OFFSET:SPARSE_FILEREL_OFFSET], 42)
     )
+    if w.shape[0] > SPARSE_FILEREL_OFFSET:
+        # At most 8 mutually exclusive per-file relation features (one per file).
+        pos_bound = pos_bound + _top_k_sum(pos[SPARSE_FILEREL_OFFSET:], 8)
+        neg_bound = neg_bound + _top_k_sum(neg[SPARSE_FILEREL_OFFSET:], 8)
     for start, end in groups:
         pos_bound = pos_bound + _group_max(pos, start, end)
         neg_bound = neg_bound + _group_max(neg, start, end)
-    # Also guard 4-row int16 partial sums (w0 + w1) + (w2 + w3) during unroll.
-    max_abs_extra = (
-        int(_np.max(_np.abs(w[extra_start:]))) if w.shape[0] > extra_start else 0
-    )
-    margin = 4 * max_abs_extra
+    # Every subset sum of active weights (including board_acc and any 4-row
+    # partial sum (w0 + w1) + (w2 + w3)) lies in [-neg_bound, +pos_bound], so
+    # bounding both totals by 32767 guarantees no int16 overflow at any step.
     return (
-        int(_np.max(pos_bound)) + margin <= 32767
-        and int(_np.max(neg_bound)) + margin <= 32767
+        int(_np.max(pos_bound)) <= 32767
+        and int(_np.max(neg_bound)) <= 32767
         and half * 2 == w.shape[1]
     )
 
@@ -735,6 +743,66 @@ def sparse_feature_indices(
     return tuple(indices)
 
 
+def _build_sparse_v6_mirror_index() -> tuple[int, ...]:
+    """Return the horizontal-mirror permutation for sparse-v6 feature ids."""
+    mirror = list(SPARSE_MIRROR_INDEX) + [0] * SPARSE_FILEREL_DIM
+    for file in range(8):
+        for state in range(8):
+            mirror[SPARSE_FILEREL_OFFSET + file * 8 + state] = (
+                SPARSE_FILEREL_OFFSET + (7 - file) * 8 + state
+            )
+    return tuple(mirror)
+
+
+SPARSE_V6_MIRROR_INDEX = _build_sparse_v6_mirror_index()
+
+
+def sparse_v6_feature_indices(us: int, them: int, ep: int) -> tuple[int, ...]:
+    """Return active sparse-v6 feature ids (925 v5 ids + 8 filerel64 ids)."""
+    indices = list(sparse_feature_indices(us, them, ep))
+    mid_mask = 0x00FFFFFFFFFFFF00
+    u = us & mid_mask
+    t = them & mid_mask
+    file_a = 0x0101010101010101
+    for file in range(8):
+        fm = file_a << file
+        uf = u & fm
+        tf = t & fm
+        if uf == 0 and tf == 0:
+            st = 0
+        elif tf == 0:
+            st = 1
+        elif uf == 0:
+            st = 2
+        elif (u & (t >> 8) & fm) != 0:
+            st = 6  # ram
+        elif (uf & (uf - 1)) != 0:
+            st = 7  # own stacked with opp on file
+        else:
+            u_front = (uf.bit_length() - 1) >> 3
+            t_front = ((tf & -tf).bit_length() - 1) >> 3
+            up = u_front - 1
+            tp = 6 - t_front
+            if up > tp:
+                st = 3
+            elif up == tp:
+                st = 4
+            else:
+                st = 5
+        indices.append(SPARSE_FILEREL_OFFSET + file * 8 + st)
+    return tuple(indices)
+
+
+def position_features_sparse_v6(
+    us: int, them: int, ep: int
+) -> Features:
+    """Encode a position as a dense 989-entry sparse-version-6 feature row."""
+    features = [0.0] * SPARSE_V6_FEATURE_DIM
+    for index in sparse_v6_feature_indices(us, them, ep):
+        features[index] = 1.0
+    return tuple(features)
+
+
 def position_features_sparse(
     us: int, them: int, ep: int
 ) -> Features:
@@ -748,6 +816,8 @@ def position_features_sparse(
 def _position_features_for(
     model: Model, us: int, them: int, ep: int
 ) -> Features:
+    if isinstance(model, SparsePairwiseNetwork):
+        return position_features_sparse_v6(us, them, ep)
     if isinstance(model, SparseSCReLUNetwork):
         return position_features_sparse(us, them, ep)
     if isinstance(model, HybridSCReLUNetwork):
@@ -1028,12 +1098,14 @@ class ValueNetwork:
         | OneLayerValueNetwork
         | HybridSCReLUNetwork
         | SparseSCReLUNetwork
+        | SparsePairwiseNetwork
     ):
         """Build a network from the dictionary produced by :meth:`to_dict`.
 
         Version-2 dictionaries are dispatched to :class:`OneLayerValueNetwork`,
-        version-4 dictionaries to :class:`HybridSCReLUNetwork`, and version-5
-        dictionaries to :class:`SparseSCReLUNetwork`.
+        version-4 dictionaries to :class:`HybridSCReLUNetwork`, version-5
+        dictionaries to :class:`SparseSCReLUNetwork`, and version-6
+        dictionaries to :class:`SparsePairwiseNetwork`.
 
         Raises:
             ValueError: If required fields are missing or malformed.
@@ -1056,6 +1128,10 @@ class ValueNetwork:
             if cls is not ValueNetwork:
                 raise ValueError("unsupported model version")
             return SparseSCReLUNetwork.from_dict(data)
+        if version == SPARSE_V6_MODEL_VERSION:
+            if cls is not ValueNetwork:
+                raise ValueError("unsupported model version")
+            return SparsePairwiseNetwork.from_dict(data)
         if version != MODEL_VERSION:
             raise ValueError("unsupported model version")
         try:
@@ -1117,10 +1193,12 @@ class ValueNetwork:
         | OneLayerValueNetwork
         | HybridSCReLUNetwork
         | SparseSCReLUNetwork
+        | SparsePairwiseNetwork
     ):
         """Load a network previously written by :meth:`save`.
 
-        Version-2, version-3, version-4, and version-5 files are accepted.
+        Version-2, version-3, version-4, version-5, and version-6 files are
+        accepted.
 
         Raises:
             ValueError: If the JSON is malformed or the feature width does
@@ -1131,7 +1209,9 @@ class ValueNetwork:
         if not isinstance(data, dict):
             raise ValueError("model file must contain a JSON object")
         model = cls.from_dict(data)
-        if isinstance(model, SparseSCReLUNetwork):
+        if isinstance(model, SparsePairwiseNetwork):
+            expected_dim = SPARSE_V6_FEATURE_DIM
+        elif isinstance(model, SparseSCReLUNetwork):
             expected_dim = SPARSE_FEATURE_DIM
         elif isinstance(model, HybridSCReLUNetwork):
             expected_dim = HYBRID_FEATURE_DIM
@@ -1959,11 +2039,207 @@ class SparseSCReLUNetwork:
         return model
 
 
+@dataclass
+class SparsePairwiseNetwork:
+    """Sparse-only symmetric Pairwise-SCReLU value network (version 6).
+
+    Encodes 989 sparse binary features (the 925 version-5 features plus 64
+    mutually exclusive per-file relation features ``filerel64``). Exact
+    horizontal-mirror weight sharing uses half-width hidden weights
+    (``hidden_dim // 2`` columns) and Stockfish-style pairwise SCReLU
+    activation (``clamp(a, 0, qa) * clamp(b, 0, qa)``) with a single output
+    head. Inference is int16-quantized on load.
+    """
+
+    input_dim: int
+    hidden_dim: int
+    input_weights: list[list[float]]
+    hidden_bias: list[float]
+    output_weights: list[float]
+    output_bias: float
+
+    def __post_init__(self) -> None:
+        self._validate()
+        self._pack_inference()
+
+    @property
+    def half_hidden(self) -> int:
+        """Return half the effective mirror-symmetric hidden width."""
+        return self.hidden_dim // 2
+
+    @property
+    def pair_dim(self) -> int:
+        """Return the number of pairwise-SCReLU output features per half."""
+        return self.half_hidden // 2
+
+    def _validate(self) -> None:
+        if (
+            self.input_dim != SPARSE_V6_FEATURE_DIM
+            or self.hidden_dim < 4
+            or self.hidden_dim % 4 != 0
+            or self.hidden_dim > MAX_DIMENSION
+        ):
+            raise ValueError("invalid SparsePairwiseNetwork dimensions")
+        half = self.half_hidden
+        pdim = self.pair_dim
+        if len(self.input_weights) != self.input_dim or any(
+            len(row) != half for row in self.input_weights
+        ):
+            raise ValueError("input_weights shape does not match dimensions")
+        if len(self.hidden_bias) != half:
+            raise ValueError("hidden_bias length does not match half_hidden")
+        if len(self.output_weights) != pdim:
+            raise ValueError("output_weights length does not match pair_dim")
+        for row in self.input_weights:
+            for value in row:
+                _as_float(value, "input_weights")
+        for value in self.hidden_bias:
+            _as_float(value, "hidden_bias")
+        for value in self.output_weights:
+            _as_float(value, "output_weights")
+        _as_float(self.output_bias, "output_bias")
+
+    def _pack_inference(self) -> None:
+        qa, qb, qscale = _sparse_quant_scales(
+            self.input_weights, self.hidden_bias, [self.output_weights]
+        )
+        wi = tuple(
+            tuple(int(round(float(x) * qa)) for x in row)
+            for row in self.input_weights
+        )
+        bi = tuple(int(round(float(x) * qa)) for x in self.hidden_bias)
+        wo = tuple(int(round(float(x) * qb)) for x in self.output_weights)
+        self._qa = qa
+        self._qb = qb
+        self._qscale = qscale
+        self._wi = wi
+        self._bi = bi
+        self._wo = wo
+        self._bo = float(self.output_bias)
+
+    def _predict_packed(self, features: Sequence[float]) -> float:
+        if len(features) != self.input_dim:
+            raise ValueError(
+                f"expected {self.input_dim} features, got {len(features)}"
+            )
+        half = self.half_hidden
+        pdim = self.pair_dim
+        qa = self._qa
+        wi = self._wi
+        mirror = SPARSE_V6_MIRROR_INDEX
+        zu = list(self._bi)
+        zv = list(self._bi)
+        for idx, val in enumerate(features):
+            if val:
+                ru = wi[idx]
+                rv = wi[mirror[idx]]
+                for j in range(half):
+                    zu[j] += ru[j]
+                    zv[j] += rv[j]
+        total = 0
+        wo = self._wo
+        for j in range(pdim):
+            j2 = j + pdim
+            u0 = 0 if zu[j] < 0 else (qa if zu[j] > qa else zu[j])
+            u1 = 0 if zu[j2] < 0 else (qa if zu[j2] > qa else zu[j2])
+            v0 = 0 if zv[j] < 0 else (qa if zv[j] > qa else zv[j])
+            v1 = 0 if zv[j2] < 0 else (qa if zv[j2] > qa else zv[j2])
+            total += wo[j] * (u0 * u1 + v0 * v1)
+        return sigmoid(self._bo + total * self._qscale)
+
+    def forward(self, features: Sequence[float]) -> float:
+        """Return the predicted side-to-move win probability for ``features``."""
+        return self._predict_packed(features)
+
+    def predict(self, features: Sequence[float]) -> float:
+        """Return the predicted side-to-move win probability for ``features``."""
+        return self._predict_packed(features)
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize the network to a JSON-compatible dictionary."""
+        self._validate()
+        return {
+            "version": SPARSE_V6_MODEL_VERSION,
+            "input_dim": self.input_dim,
+            "hidden_dim": self.hidden_dim,
+            "input_weights": [list(row) for row in self.input_weights],
+            "hidden_bias": list(self.hidden_bias),
+            "output_weights": list(self.output_weights),
+            "output_bias": float(self.output_bias),
+        }
+
+    def save(self, path: str | Path) -> None:
+        """Atomically write the network as compact JSON to ``path``."""
+        target = Path(path)
+        payload = json.dumps(self.to_dict(), separators=(",", ":"))
+        temp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                "w",
+                encoding="utf-8",
+                dir=target.parent,
+                prefix=f".{target.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp:
+                temp_path = Path(tmp.name)
+                tmp.write(payload)
+            os.replace(temp_path, target)
+            temp_path = None
+        finally:
+            if temp_path is not None and temp_path.exists():
+                temp_path.unlink(missing_ok=True)
+
+    @classmethod
+    def from_dict(cls, data: object) -> SparsePairwiseNetwork:
+        """Construct a version-6 network from a dictionary from :meth:`to_dict`."""
+        if not isinstance(data, dict):
+            raise ValueError("model data must contain a JSON object")
+        try:
+            version = _as_int(data["version"], "version")
+        except KeyError as exc:
+            raise ValueError("missing model field: version") from exc
+        if version != SPARSE_V6_MODEL_VERSION:
+            raise ValueError("unsupported model version")
+        try:
+            return cls(
+                input_dim=_as_int(data["input_dim"], "input_dim"),
+                hidden_dim=_as_int(data["hidden_dim"], "hidden_dim"),
+                input_weights=_as_matrix(
+                    data["input_weights"], "input_weights"
+                ),
+                hidden_bias=_as_vector(data["hidden_bias"], "hidden_bias"),
+                output_weights=_as_vector(
+                    data["output_weights"], "output_weights"
+                ),
+                output_bias=_as_float(
+                    data["output_bias"], "output_bias"
+                ),
+            )
+        except KeyError as exc:
+            raise ValueError(f"missing model field: {exc.args[0]}") from exc
+
+    @classmethod
+    def load(cls, path: str | Path) -> SparsePairwiseNetwork:
+        """Load a version-6 network previously written by :meth:`save`."""
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("model file must contain a JSON object")
+        model = cls.from_dict(data)
+        if model.input_dim != SPARSE_V6_FEATURE_DIM:
+            raise ValueError(
+                f"model expects {model.input_dim} features, "
+                f"expected {SPARSE_V6_FEATURE_DIM}"
+            )
+        return model
+
+
 Model = (
     ValueNetwork
     | OneLayerValueNetwork
     | HybridSCReLUNetwork
     | SparseSCReLUNetwork
+    | SparsePairwiseNetwork
 )
 
 
@@ -1993,6 +2269,10 @@ _DEFAULT_SPARSE_PREDICT = SparseSCReLUNetwork.predict
 _DEFAULT_SPARSE_FORWARD = SparseSCReLUNetwork.forward
 _DEFAULT_SPARSE_PREDICT_PACKED = SparseSCReLUNetwork._predict_packed
 _DEFAULT_SPARSE_PACK_INFERENCE = SparseSCReLUNetwork._pack_inference
+_DEFAULT_SPARSE_V6_PREDICT = SparsePairwiseNetwork.predict
+_DEFAULT_SPARSE_V6_FORWARD = SparsePairwiseNetwork.forward
+_DEFAULT_SPARSE_V6_PREDICT_PACKED = SparsePairwiseNetwork._predict_packed
+_DEFAULT_SPARSE_V6_PACK_INFERENCE = SparsePairwiseNetwork._pack_inference
 _DEFAULT_MODEL_VALUE = _model_value
 
 
@@ -2060,6 +2340,22 @@ def packed_inference_ok(
             is not _DEFAULT_SPARSE_PREDICT_PACKED
             or SparseSCReLUNetwork._pack_inference
             is not _DEFAULT_SPARSE_PACK_INFERENCE
+        ):
+            return False
+        method_names = (
+            "predict",
+            "forward",
+            "_predict_packed",
+            "_pack_inference",
+        )
+    elif type(model) is SparsePairwiseNetwork:
+        if (
+            SparsePairwiseNetwork.predict is not _DEFAULT_SPARSE_V6_PREDICT
+            or SparsePairwiseNetwork.forward is not _DEFAULT_SPARSE_V6_FORWARD
+            or SparsePairwiseNetwork._predict_packed
+            is not _DEFAULT_SPARSE_V6_PREDICT_PACKED
+            or SparsePairwiseNetwork._pack_inference
+            is not _DEFAULT_SPARSE_V6_PACK_INFERENCE
         ):
             return False
         method_names = (
@@ -2230,6 +2526,7 @@ def _validate_numba_backend(
             OneLayerValueNetwork,
             HybridSCReLUNetwork,
             SparseSCReLUNetwork,
+            SparsePairwiseNetwork,
         ),
     ) and backend_model is not model:
         raise ValueError("numba_backend was built for a different model")
@@ -4082,6 +4379,237 @@ if _njit is not None:
         return exp_val / (1.0 + exp_val)
 
     @_njit(fastmath=True, cache=True)
+    def _NB_APPEND_FILEREL64(us, them, out_idx, nnz):
+        """Append 8 mutually exclusive per-file relation ids (925..988)."""
+        # Gather ranks 2..7 of file 0 (bits 8,16,24,32,40,48) into bits 0..5.
+        file_a = _NB_U64(0x0001010101010100)
+        col_magic = _NB_U64(0x0004081020408000)
+        for file in range(8):
+            uf = (us >> _NB_U64(file)) & file_a
+            tf = (them >> _NB_U64(file)) & file_a
+            if uf == _NB_U64_0 and tf == _NB_U64_0:
+                st = 0
+            elif tf == _NB_U64_0:
+                st = 1
+            elif uf == _NB_U64_0:
+                st = 2
+            elif (uf & (tf >> _NB_U64(8))) != _NB_U64_0:
+                st = 6
+            elif (uf & (uf - _NB_U64(1))) != _NB_U64_0:
+                st = 7
+            else:
+                u_col = int((uf * col_magic) >> _NB_U64(58))
+                t_col = int((tf * col_magic) >> _NB_U64(58))
+                # u_col has exactly one bit set; find its index 0..5 (up).
+                up = 0
+                if u_col >= 8:
+                    u_col >>= 3
+                    up = 3
+                if u_col >= 4:
+                    up += 2
+                elif u_col >= 2:
+                    up += 1
+                # t_col is nonzero; find lowest set bit 0..5 (tp = 5 - lsb).
+                lsb = t_col & -t_col
+                lo = 0
+                if lsb >= 8:
+                    lsb >>= 3
+                    lo = 3
+                if lsb >= 4:
+                    lo += 2
+                elif lsb >= 2:
+                    lo += 1
+                tp = 5 - lo
+                if up > tp:
+                    st = 3
+                elif up == tp:
+                    st = 4
+                else:
+                    st = 5
+            out_idx[nnz] = SPARSE_FILEREL_OFFSET + file * 8 + st
+            nnz += 1
+        return nnz
+
+    @_njit(fastmath=True, cache=True)
+    def _NB_SPARSE_V6_PAIRWISE_INC_PACKED_I16(
+        us,
+        them,
+        W_pair_i16,
+        Wo_pair_i16,
+        bo_f32,
+        sparse_qa,
+        sparse_scale,
+        active_idx,
+        board_u,
+        board_v,
+        acc_uv_i16,
+    ):
+        """Packed int16-accumulator sparse-v6 Pairwise-SCReLU leaf eval."""
+        half = board_u.shape[0]
+        p2 = half * 2
+        pdim = half // 2
+        qa16 = _np.int16(sparse_qa)
+        zero16 = _np.int16(0)
+        for j in range(half):
+            acc_uv_i16[j] = _np.int16(board_u[j])
+            acc_uv_i16[half + j] = _np.int16(board_v[j])
+        nnz = _NB_SPARSE_EXTRA_INDICES(us, them, active_idx)
+        nnz = _NB_APPEND_FILEREL64(us, them, active_idx, nnz)
+        t = 0
+        while t + 3 < nnz:
+            r0 = active_idx[t]
+            r1 = active_idx[t + 1]
+            r2 = active_idx[t + 2]
+            r3 = active_idx[t + 3]
+            for j in range(p2):
+                acc_uv_i16[j] = acc_uv_i16[j] + (
+                    (W_pair_i16[r0, j] + W_pair_i16[r1, j])
+                    + (W_pair_i16[r2, j] + W_pair_i16[r3, j])
+                )
+            t += 4
+        while t < nnz:
+            r = active_idx[t]
+            for j in range(p2):
+                acc_uv_i16[j] = acc_uv_i16[j] + W_pair_i16[r, j]
+            t += 1
+        total = _np.int64(0)
+        for j in range(pdim):
+            j2 = j + pdim
+            u0 = acc_uv_i16[j]
+            if u0 < zero16:
+                u0 = zero16
+            elif u0 > qa16:
+                u0 = qa16
+            u1 = acc_uv_i16[j2]
+            if u1 < zero16:
+                u1 = zero16
+            elif u1 > qa16:
+                u1 = qa16
+            v0 = acc_uv_i16[half + j]
+            if v0 < zero16:
+                v0 = zero16
+            elif v0 > qa16:
+                v0 = qa16
+            v1 = acc_uv_i16[half + j2]
+            if v1 < zero16:
+                v1 = zero16
+            elif v1 > qa16:
+                v1 = qa16
+            iu0 = _np.int64(u0)
+            iu1 = _np.int64(u1)
+            iv0 = _np.int64(v0)
+            iv1 = _np.int64(v1)
+            total += _np.int64(Wo_pair_i16[0, j]) * (iu0 * iu1 + iv0 * iv1)
+        logit64 = float(bo_f32[0]) + float(total) * float(sparse_scale)
+        if logit64 >= 0.0:
+            return 1.0 / (1.0 + math.exp(-logit64))
+        exp_val = math.exp(logit64)
+        return exp_val / (1.0 + exp_val)
+
+    @_njit(fastmath=True, cache=True)
+    def _NB_SPARSE_V6_PAIRWISE_INC_PACKED_I32(
+        us,
+        them,
+        W_pair_i16,
+        Wo_pair_i16,
+        bo_f32,
+        sparse_qa,
+        sparse_scale,
+        active_idx,
+        board_u,
+        board_v,
+        acc_uv_i32,
+    ):
+        """Packed int32-accumulator sparse-v6 Pairwise-SCReLU fallback."""
+        half = board_u.shape[0]
+        p2 = half * 2
+        pdim = half // 2
+        qa = _np.int32(sparse_qa)
+        zero = _np.int32(0)
+        for j in range(half):
+            acc_uv_i32[j] = _np.int32(board_u[j])
+            acc_uv_i32[half + j] = _np.int32(board_v[j])
+        nnz = _NB_SPARSE_EXTRA_INDICES(us, them, active_idx)
+        nnz = _NB_APPEND_FILEREL64(us, them, active_idx, nnz)
+        t = 0
+        while t + 3 < nnz:
+            r0 = active_idx[t]
+            r1 = active_idx[t + 1]
+            r2 = active_idx[t + 2]
+            r3 = active_idx[t + 3]
+            for j in range(p2):
+                acc_uv_i32[j] += (
+                    (_np.int32(W_pair_i16[r0, j]) + _np.int32(W_pair_i16[r1, j]))
+                    + (_np.int32(W_pair_i16[r2, j]) + _np.int32(W_pair_i16[r3, j]))
+                )
+            t += 4
+        while t < nnz:
+            r = active_idx[t]
+            for j in range(p2):
+                acc_uv_i32[j] += _np.int32(W_pair_i16[r, j])
+            t += 1
+        total = _np.int64(0)
+        for j in range(pdim):
+            j2 = j + pdim
+            u0 = acc_uv_i32[j]
+            if u0 < zero:
+                u0 = zero
+            elif u0 > qa:
+                u0 = qa
+            u1 = acc_uv_i32[j2]
+            if u1 < zero:
+                u1 = zero
+            elif u1 > qa:
+                u1 = qa
+            v0 = acc_uv_i32[half + j]
+            if v0 < zero:
+                v0 = zero
+            elif v0 > qa:
+                v0 = qa
+            v1 = acc_uv_i32[half + j2]
+            if v1 < zero:
+                v1 = zero
+            elif v1 > qa:
+                v1 = qa
+            total += _np.int64(Wo_pair_i16[0, j]) * (
+                _np.int64(u0) * _np.int64(u1) + _np.int64(v0) * _np.int64(v1)
+            )
+        logit64 = float(bo_f32[0]) + float(total) * float(sparse_scale)
+        if logit64 >= 0.0:
+            return 1.0 / (1.0 + math.exp(-logit64))
+        exp_val = math.exp(logit64)
+        return exp_val / (1.0 + exp_val)
+
+    @_njit(fastmath=True, cache=True)
+    def _NB_SPARSE_V6_PAIRWISE_INC_PACKED(
+        us,
+        them,
+        W_pair_i16,
+        Wo_pair_i16,
+        bo_f32,
+        sparse_qa,
+        sparse_scale,
+        active_idx,
+        board_u,
+        board_v,
+        acc_uv_i16,
+        acc_uv_i32,
+        use_i16_acc,
+    ):
+        """Dispatch packed sparse-v6 leaf eval to guarded int16 or int32."""
+        if use_i16_acc:
+            return _NB_SPARSE_V6_PAIRWISE_INC_PACKED_I16(
+                us, them, W_pair_i16, Wo_pair_i16, bo_f32,
+                sparse_qa, sparse_scale, active_idx,
+                board_u, board_v, acc_uv_i16,
+            )
+        return _NB_SPARSE_V6_PAIRWISE_INC_PACKED_I32(
+            us, them, W_pair_i16, Wo_pair_i16, bo_f32,
+            sparse_qa, sparse_scale, active_idx,
+            board_u, board_v, acc_uv_i32,
+        )
+
+    @_njit(fastmath=True, cache=True)
     def _NB_SPARSE_SCRELU_INC_PACKED(
         us,
         them,
@@ -5482,7 +6010,7 @@ if _njit is not None:
                 root_us, root_them, W_hT_f32, b_h_f32,
                 acc_us_stack[0], acc_opp_stack[0],
             )
-        elif model_kind == 3:
+        elif model_kind == 3 or model_kind == 4:
             _NB_ACC_INIT(
                 root_us, root_them, W_sparse_f32, b_sparse_f32,
                 acc_us_stack[0], acc_opp_stack[0],
@@ -5599,7 +6127,19 @@ if _njit is not None:
                         if leaf_keys[li] == tt_key:
                             raw = leaf_vals[li]
                         else:
-                            if model_kind == 3:
+                            if model_kind == 4:
+                                raw = _NB_SPARSE_V6_PAIRWISE_INC_PACKED(
+                                    us, them,
+                                    W_sparse_pair_i16, Wo_sparse_pair_i16,
+                                    bo_sparse_f32, sparse_qa, sparse_scale,
+                                    scratch_nz_idx,
+                                    acc_us_stack[sp],
+                                    acc_us_mirror_stack[sp],
+                                    scratch_acc_uv_i16,
+                                    scratch_acc_uv_i32,
+                                    sparse_use_i16_acc,
+                                )
+                            elif model_kind == 3:
                                 raw = _NB_SPARSE_SCRELU_INC_PACKED(
                                     us, them,
                                     W_sparse_pair_i16, Wo_sparse_pair_i16,
@@ -5655,7 +6195,19 @@ if _njit is not None:
                     if leaf_keys[li] == tt_key:
                         raw = leaf_vals[li]
                     else:
-                        if model_kind == 3:
+                        if model_kind == 4:
+                            raw = _NB_SPARSE_V6_PAIRWISE_INC_PACKED(
+                                us, them,
+                                W_sparse_pair_i16, Wo_sparse_pair_i16,
+                                bo_sparse_f32, sparse_qa, sparse_scale,
+                                scratch_nz_idx,
+                                acc_us_stack[sp],
+                                acc_us_mirror_stack[sp],
+                                scratch_acc_uv_i16,
+                                scratch_acc_uv_i32,
+                                sparse_use_i16_acc,
+                            )
+                        elif model_kind == 3:
                             raw = _NB_SPARSE_SCRELU_INC_PACKED(
                                 us, them,
                                 W_sparse_pair_i16, Wo_sparse_pair_i16,
@@ -5715,7 +6267,19 @@ if _njit is not None:
                     if leaf_keys[li] == tt_key:
                         raw = leaf_vals[li]
                     else:
-                        if model_kind == 3:
+                        if model_kind == 4:
+                            raw = _NB_SPARSE_V6_PAIRWISE_INC_PACKED(
+                                us, them,
+                                W_sparse_pair_i16, Wo_sparse_pair_i16,
+                                bo_sparse_f32, sparse_qa, sparse_scale,
+                                scratch_nz_idx,
+                                acc_us_stack[sp],
+                                acc_us_mirror_stack[sp],
+                                scratch_acc_uv_i16,
+                                scratch_acc_uv_i32,
+                                sparse_use_i16_acc,
+                            )
+                        elif model_kind == 3:
                             raw = _NB_SPARSE_SCRELU_INC_PACKED(
                                 us, them,
                                 W_sparse_pair_i16, Wo_sparse_pair_i16,
@@ -5888,7 +6452,7 @@ if _njit is not None:
                         sp, from_bit, to_bit, flags, W_hT_f32,
                         acc_us_stack, acc_opp_stack,
                     )
-                elif model_kind == 3:
+                elif model_kind == 3 or model_kind == 4:
                     _NB_ACC_UPDATE(
                         sp, from_bit, to_bit, flags, W_sparse_f32,
                         acc_us_stack, acc_opp_stack,
@@ -6110,7 +6674,7 @@ if _njit is not None:
                     sp, from_bit, to_bit, flags, W_hT_f32,
                     acc_us_stack, acc_opp_stack,
                 )
-            elif model_kind == 3:
+            elif model_kind == 3 or model_kind == 4:
                 _NB_ACC_UPDATE(
                     sp, from_bit, to_bit, flags, W_sparse_f32,
                     acc_us_stack, acc_opp_stack,
@@ -6644,13 +7208,18 @@ if _njit is not None:
                 valid_discount = False
             if not valid_discount:
                 raise ValueError("discount must be a finite number in (0, 1]")
+            is_sparse_v6 = isinstance(model, SparsePairwiseNetwork)
             is_sparse = isinstance(model, SparseSCReLUNetwork)
             is_hybrid = isinstance(model, HybridSCReLUNetwork)
             is_2layer = hasattr(model, "hidden2_weights")
             expected_dim = (
-                SPARSE_FEATURE_DIM
-                if is_sparse
-                else (HYBRID_FEATURE_DIM if is_hybrid else _NB_FEATURE_DIM)
+                SPARSE_V6_FEATURE_DIM
+                if is_sparse_v6
+                else (
+                    SPARSE_FEATURE_DIM
+                    if is_sparse
+                    else (HYBRID_FEATURE_DIM if is_hybrid else _NB_FEATURE_DIM)
+                )
             )
             if int(model.input_dim) != expected_dim:
                 raise ValueError(
@@ -6659,13 +7228,108 @@ if _njit is not None:
             self.model = model
             self.is_2layer = is_2layer
             self.model_kind = _np.int8(
-                3
-                if is_sparse
-                else (2 if is_hybrid else (1 if is_2layer else 0))
+                4
+                if is_sparse_v6
+                else (
+                    3
+                    if is_sparse
+                    else (2 if is_hybrid else (1 if is_2layer else 0))
+                )
             )
             self.discount = float(discount)
             h_dim = int(model.hidden_dim)
-            if is_sparse:
+            if is_sparse_v6:
+                model._validate()
+                f32_max = float(_np.finfo(_np.float32).max)
+                raw_input = _np.asarray(model.input_weights, dtype=_np.float64)
+                raw_bias = _np.asarray(model.hidden_bias, dtype=_np.float64)
+                raw_output = _np.asarray(
+                    model.output_weights, dtype=_np.float64
+                )
+                for arr in (raw_input, raw_bias, raw_output):
+                    if not _np.all(_np.isfinite(arr)) or (
+                        arr.size and float(_np.max(_np.abs(arr))) > f32_max
+                    ):
+                        raise ValueError(
+                            "sparse-v6 model weights must be finite in float32"
+                        )
+                qa, qb, qscale = _sparse_quant_scales(
+                    model.input_weights,
+                    model.hidden_bias,
+                    [model.output_weights],
+                )
+                wi = _np.rint(raw_input * qa)
+                bi = _np.rint(raw_bias * qa)
+                wo = _np.rint(raw_output * qb)
+                if (
+                    (wi.size and float(_np.max(_np.abs(wi))) > 32767.0)
+                    or (bi.size and float(_np.max(_np.abs(bi))) > 32767.0)
+                    or (wo.size and float(_np.max(_np.abs(wo))) > 32767.0)
+                ):
+                    raise ValueError(
+                        "sparse-v6 weights exceed int16 quantization range"
+                    )
+                half = int(model.half_hidden)
+                pdim = int(model.pair_dim)
+                self.W_sparse_f32 = _np.ascontiguousarray(wi.astype(_np.int16))
+                self.W_sparse_mirror_f32 = _np.ascontiguousarray(
+                    self.W_sparse_f32[
+                        _np.asarray(SPARSE_V6_MIRROR_INDEX, dtype=_np.intp)
+                    ]
+                )
+                self.b_sparse_f32 = _np.ascontiguousarray(bi.astype(_np.int16))
+                wo_full = _np.zeros((1, 2 * half), dtype=_np.int16)
+                wo_full[0, :pdim] = wo.astype(_np.int16)
+                self.Wo_sparse_f32 = _np.zeros((1, half), dtype=_np.int16)
+                self.Wo_sparse_pair_i16 = _np.ascontiguousarray(wo_full)
+                self.bo_sparse_f32 = _np.asarray(
+                    [float(model.output_bias)], dtype=_np.float64
+                )
+                self.sparse_qa = _np.int32(qa)
+                self.sparse_scale = _np.float64(qscale)
+                self.sparse_mirror_idx = _np.asarray(
+                    SPARSE_V6_MIRROR_INDEX, dtype=_np.int32
+                )
+                self.W_sparse_pair_i16 = _np.ascontiguousarray(
+                    _np.concatenate(
+                        [self.W_sparse_f32, self.W_sparse_mirror_f32], axis=1
+                    )
+                )
+                self.scratch_acc_uv_i16 = _np.empty(2 * half, dtype=_np.int16)
+                self.scratch_acc_uv_i32 = _np.empty(2 * half, dtype=_np.int32)
+                self.sparse_use_i16_acc = _sparse_i16_acc_is_safe(
+                    self.W_sparse_pair_i16, self.b_sparse_f32, half, qa
+                )
+                self.W_h = _np.zeros((1, 1), dtype=_np.float64)
+                self.W_hT = _np.zeros((1, 1), dtype=_np.float64)
+                self.b_h = _np.zeros(1, dtype=_np.float64)
+                self.W_h2 = _np.zeros((1, 1), dtype=_np.float64)
+                self.b_h2 = _np.zeros(1, dtype=_np.float64)
+                self.W_o = _np.zeros(1, dtype=_np.float64)
+                self.W_hT_f32 = _np.zeros((1, 1), dtype=_np.float32)
+                self.W_v4_f32 = _np.zeros((1, 1), dtype=_np.float32)
+                self.b_h_f32 = _np.zeros(1, dtype=_np.float32)
+                self.W_o_f32 = _np.zeros(1, dtype=_np.float32)
+                self.scratch_h1 = _np.empty(1, dtype=_np.float64)
+                self.scratch_acc = _np.empty(1, dtype=_np.float64)
+                self.scratch_acc_f32 = _np.empty(half, dtype=_np.int32)
+                self.scratch_nz_idx = _np.empty(
+                    SPARSE_V6_FEATURE_DIM, dtype=_np.int32
+                )
+                self.scratch_nz_val = _np.empty(half, dtype=_np.int32)
+                self.acc_us_stack = _np.empty(
+                    (_NB_PLAY_STACK_DEPTH, half), dtype=_np.int32
+                )
+                self.acc_opp_stack = _np.empty(
+                    (_NB_PLAY_STACK_DEPTH, half), dtype=_np.int32
+                )
+                self.acc_us_mirror_stack = _np.empty(
+                    (_NB_PLAY_STACK_DEPTH, half), dtype=_np.int32
+                )
+                self.acc_opp_mirror_stack = _np.empty(
+                    (_NB_PLAY_STACK_DEPTH, half), dtype=_np.int32
+                )
+            elif is_sparse:
                 model._validate()
                 f32_max = float(_np.finfo(_np.float32).max)
                 raw_input = _np.asarray(
@@ -6849,7 +7513,7 @@ if _njit is not None:
                 self.scratch_nz_val = _np.empty(1, dtype=_np.float32)
                 self.acc_us_stack = _np.empty((1, 1), dtype=_np.float32)
                 self.acc_opp_stack = _np.empty((1, 1), dtype=_np.float32)
-            if not is_sparse:
+            if not is_sparse and not is_sparse_v6:
                 self.W_sparse_f32 = _np.zeros((1, 1), dtype=_np.float32)
                 self.W_sparse_mirror_f32 = _np.zeros(
                     (1, 1), dtype=_np.float32
@@ -6871,7 +7535,7 @@ if _njit is not None:
                 self.scratch_acc_uv_i16 = _np.empty(2, dtype=_np.int16)
                 self.scratch_acc_uv_i32 = _np.empty(2, dtype=_np.int32)
                 self.sparse_use_i16_acc = False
-            if is_sparse:
+            if is_sparse or is_sparse_v6:
                 self.b_o = 0.0
             else:
                 self.b_o = float(model.output_bias)
