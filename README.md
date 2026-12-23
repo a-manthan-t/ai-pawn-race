@@ -63,37 +63,50 @@ search. Self-play training in `train.py` uses the same optional NumPy +
 Numba stack with a pure-Python fallback.
 
 `ai.py` implements compact AlphaZero-style value networks with no third-party
-dependencies. The shipped `version=4` model (`HybridSCReLUNetwork`,
-`180→256→1` with SCReLU activation) combines 96 binary pawn-square inputs
-(ranks 2–7 for both sides) with the 84 handcrafted v4 features: eight per-file
-blocks (pawn presence and furthest progress for both sides), aggregates for
-material, progress, passed pawns, promotion threats and en passant, tactical
-terms such as capturable, hanging, blocked, advanceable and promotion-ready
-pawns, available en passant captures, and race distance, plus v3 race and
-structure terms (clear-file and passed-pawn race distances, race-winner flag,
-defended/double-push/mobility counts, stacked and isolated files) and v4
-terms (own/opponent unstoppable-passer flags, best attacked-pawn progress,
-second-most-advanced pawns, opponent two-away count, clear-file race win
-flag, clean passed pawns, opponent immobile pawns). Model `version=3` feeds
-the 84 v4 features through two 32-unit tanh hidden layers (84→32→32→1);
-`version=2` supports a single 32-unit tanh hidden layer (84→32→1). All output
-the probability (0 to 1) that the side to move wins.
+dependencies. The shipped `version=5` model (`SparseSCReLUNetwork`, 925
+sparse binary inputs, 192 effective mirror-symmetric SCReLU hidden units, and
+four phase-bucketed output heads) is a 100% sparse NNUE: 96 pawn-square bits
+for both sides, 96 passed-pawn square bits, 15 material-difference buckets,
+48 blocked/capturable/hanging count buckets, 62 clear/passed race-distance
+buckets, and 608 exact two-pawn interaction patterns (horizontal, vertical
+and both diagonals). Horizontal-mirror weight sharing is enforced exactly by
+storing half-width hidden weights and evaluating both a position and its
+mirror; only the active sparse feature ids are scanned at inference. Sparse
+inference is int16-quantized on load (hidden weights/bias and bucket output
+weights; default scale 255, reduced automatically if weights are too large),
+with matching integer math in both the pure-Python and Numba paths; the JSON
+model file keeps float master weights. The
+archived `version=4` model (`HybridSCReLUNetwork`, `180→256→1` with SCReLU
+activation) remains supported and combines 96 binary pawn-square inputs with
+84 handcrafted v4 features; `version=3` feeds the 84 v4 features through two
+32-unit tanh hidden layers (84→32→32→1); `version=2` supports a single
+32-unit tanh hidden layer (84→32→1). All output the probability (0 to 1) that
+the side to move wins.
 
 To choose a move, `ai.py` runs iterative-deepening alpha-beta search with
 principal-variation search (PVS), aspiration windows (`delta=0.06` from depth
 3), a 2-tier depth-independent transposition table (`1<<19` slots:
 depth-preferred + always-replace with `stored_depth >= depth`), a separate
-`1<<20`-entry leaf cache, a history heuristic with gravity/malus, and (for
-`version=4` models) a 2-perspective incremental NNUE accumulator. Play-time
-search has no artificial depth cap: iterative deepening runs until the
-per-move time limit expires or the sound `remaining_play_bound` (sum of pawn
-distances to promotion) is reached. With the Numba backend, from about ply 5
+`1<<20`-entry leaf cache, a history heuristic with gravity/malus, and
+incremental board NNUE accumulators (for `version=4` models and for the
+int16 original/horizontal-mirror weight stacks of `version=5`, whose leaves
+add only the extra sparse features `>= 96` and accumulate the quantized
+SCReLU output in int64). With the
+Numba backend, search also enables selective extensions: a capture/promotion
+quiescence horizon (up to 4 plies), late-move reductions (LMR) on quiet late
+moves, reverse-futility pruning (RFP) at depth 1–2, and shallow futility
+pruning (FP), with pruned lines kept out of the transposition table so
+early cutoffs do not pollute the stored bounds. Play-time search has no
+artificial depth cap: iterative deepening runs until the per-move time limit
+expires or the sound `remaining_play_bound` (sum of pawn distances to
+promotion) is reached. With the Numba backend, from about ply 5
 (`EXACT_GATE_MIN_PLY = 5`) the `make_chooser` exact gate attempts a bounded
-(`500,000`-node, time-capped at `min(0.25s, 0.20 * time_limit)`) exact W/L/D
-proof using a cached iterative solver with a lean dual-kind DF-PN fallback; on
-a proven win it plays the winning move, and on a proven draw it swaps away if
-the search move would hand the opponent a proven win. Search uses canonical
-en passant handling, immediate-win detection, and a draw-rule-sound multi-ply
+(`500,000`-node, time-capped at `min(0.60s, 0.20 * time_limit)`) exact W/L/D
+proof using a cached iterative solver with a lean dual-kind DF-PN fallback
+seeded from the exact table and bounded child-win checks; on a proven win it
+plays the winning move, and on a proven draw it swaps away if the search move
+would hand the opponent a proven win. Search uses canonical en passant
+handling, immediate-win detection, and a draw-rule-sound multi-ply
 unstoppable-passer proof; terminal wins score 1.0 and no-legal-move draws
 score 0.5. Values are discounted by `1 - win_delay_penalty` per ply (default
 `0.02`) so faster wins score higher than slower ones. `search_depth=1`
@@ -173,24 +186,26 @@ for patched/in-process runs. The training CLI in `train.py` (the training
 entry point moved here from `ai.py train`) also exposes `--td-lambda`,
 `--epsilon-start`/`--epsilon-end`, and periodic checkpoints via
 `--checkpoint-dir` and `--checkpoint-every`.
-The shipped `ai_model.json` is a `version=4` hybrid NNUE+v4 SCReLU network
-(`180→256→1`, about 474 KB) trained from scratch under the no-legal-move=draw
-rule for **10,000 generations equivalent (400,000 games: `290,816` depth-3 +
-`109,184` depth-4)** with `research-findings/round2/tier4_train/`. Training
-used exact horizontal mirror augmentation, a rolling replay buffer (~2.14M
-positions), `3×` loss weighting on plies 0–8, blended outcome+search targets
-on plies 0–10, decoupled AdamW (`wd=1e-3`), cosine learning-rate schedules,
-and EMA (`0.999`). In balanced matches against the archived `c5` `version=2`
-model (`research-findings/ablations/c5_features_v4/model.json`) it scored
-**97–1–30 (76.2%)** at `d6` canonical, **177–7–72 (70.5%)** at `d6`
-perturbed (256g), **173–3–80 (68.2%)** at `d7` perturbed (256g),
-**99–0–29 (77.3%)** at `d8` canonical, and **351–13–148 (69.8%)** pooled
-across 512 perturbed `d8` games. In live `0.10s/move` matches (both sides
-using the upgraded search engine) it scored **37–3–24 (60.2%)** with
-`exact_gate=True` and **42–0–22 (65.6%)** with `exact_gate=False`. Model
-files accept schema `version=4` (`180`-input hybrid SCReLU), `version=3`
-(`84`-input two hidden layers), and `version=2` (`84`-input one hidden
-layer); other versions or widths are rejected on load.
+The shipped `ai_model.json` is a `version=5` sparse-only symmetric SCReLU
+network (`925` sparse features, 192 effective hidden units, about 907 KB)
+trained from scratch under the no-legal-move=draw rule on a fresh
+**10,000-generation-equivalent 400,000-game** self-play dataset (`290,816`
+depth-3 + `109,184` depth-4) generated with the archived `version=4`
+`7056616` baseline, mixed with the older clean replay pool and Track D
+exact/d6/d8 distillation overlays. Training used horizontal-mirror weight
+sharing, phase-4 buckets, `3×` loss weighting on plies 0–8, blended
+outcome+search targets on plies 0–10, decoupled AdamW (`wd=1e-3`), cosine
+learning-rate schedules, and EMA (`0.999`). Under balanced production
+selective-search matches against the archived `7056616` model it scored
+**82–1–45 (64.5%)** at `d6` and **74–5–49 (59.8%)** at `d7` (128 games at
+each depth across canonical + perturbed openings), with fixed-depth-8 sparse
+search about 2.5× faster than the dense hybrid in the same check. A separate
+pure from-scratch online depth-3/4 self-play trainer with the 200k-position
+replay buffer is archived at `research-findings/round3/sparse_only/`. Model
+files accept schema `version=5` (`925`-input sparse symmetric SCReLU),
+`version=4` (`180`-input hybrid SCReLU), `version=3` (`84`-input two hidden
+layers), and `version=2` (`84`-input one hidden layer); other versions or
+widths are rejected on load.
 
 (Historical note: the previous shipped `c5_features_v4` `version=2` model
 remains archived at `research-findings/ablations/c5_features_v4/model.json`;
@@ -217,11 +232,12 @@ python3 ai.py play B --model ai_model.json
 Training shows an in-place progress bar (in a terminal) with the generation
 count, loss, epsilon, elapsed time, and estimated time remaining; when stdout
 is redirected it prints one log line per generation instead. It writes a
-compact JSON model file (`ai_model.json` is about 54 KB, well under 1 MB).
+compact JSON model file (`ai_model.json` is about 907 KB, under 1 MB).
 Note that `train.py --model PATH` is an **output** path and trains a fresh
-two-hidden-layer (version 3) network; the shipped one-hidden-layer
-(version 2, 84-feature) model is trained/continued with the Numba 1-layer
-trainer in `research-findings/scale_2k/train_1layer.py`. To plug the model
+two-hidden-layer (version 3) network; the shipped sparse `version=5` model is
+trained with `research-findings/round3/sparse_only/train_sparse.py` (and the
+archived pure online depth-3/4 self-play trainer
+`research-findings/round3/sparse_only/train_sparse_online_depth.py`). To plug the model
 into `pawnrace.play_game` directly:
 
 ```python
@@ -244,9 +260,9 @@ with ai.make_chooser(model) as chooser:  # 3s limit + background pondering
 ## Demo
 
 Open `game.html` for a browser replay of a 30-ply self-play game from the
-shipped `version=4` `180→256→1` hybrid NNUE+v4 SCReLU model using
+archived `version=4` `180→256→1` hybrid NNUE+v4 SCReLU model using
 Numba-accelerated search (3s/move, 2-tier TT, PVS, history, incremental
-accumulator, ply-5 exact W/L/D + DF-PN gate), 7-ply gap choice, and the
+accumulator, selective QS/LMR/RFP/FP, ply-5 exact W/L/D + DF-PN gate), 7-ply gap choice, and the
 win-delay penalty. Black chose gaps `AG` (White missing `a`, Black missing
 `g`), and Black won by promoting on `e1` on ply 30.
 
@@ -255,3 +271,26 @@ win-delay penalty. Black chose gaps `AG` (White missing `a`, Black missing
 ```bash
 python3 -m unittest -v
 ```
+
+## Round 3 notes
+
+The Numba search gained selective-search pruning (quiescence, LMR, RFP, FP)
+plus the speed fixes (branchless float32 SCReLU and sparse v4 feature
+updates), while the exact W/L/D gate was tightened with exact-table seeding
+and child-win checks. A fresh parallel head-to-head benchmark of the
+implementation against commit `7056616` (same model) scored **69.9%** at
+`0.05s/move` (128 games), **71.5%** at `0.10s/move` (128 games), and **60.2%**
+at fixed depth 6 (64 games), with `d8` search **5.13× faster** and deeper
+time-limited search (`9.81` vs `7.59` average completed depth at `0.10s`).
+The Track D candidate model (`research-findings/round3/model_v5/`) improved
+held-out value BCE but did not replicate its earlier custom-harness match
+edge under live production selective search; it remains archived. The
+shipped model is now the sparse-only `version=5` network described above,
+trained on a fresh 400,000-game self-play dataset with Track D's pairwise
+features, exact mirror weight sharing, phase buckets, and distillation
+labels; it beat the archived `7056616` model in production matches while
+being substantially faster at fixed depth. The at-3s/move comparison of the
+improved engine vs `7056616` (same dense model) reached average completed
+depth **14.94 vs 11.44** and scored **11–1–4 (71.9%, +163 Elo)** in a
+preliminary 16-game match, with a sample 3s game saved under
+`research-findings/round3/sparse_only/` and the temporary benchmark output.

@@ -25,9 +25,9 @@ class FeatureAndModelTest(unittest.TestCase):
         path = Path(ai.__file__).with_name("ai_model.json")
         self.assertLess(path.stat().st_size, 1_000_000)
         model = ai.ValueNetwork.load(path)
-        self.assertIsInstance(model, ai.HybridSCReLUNetwork)
-        self.assertEqual(model.input_dim, ai.HYBRID_FEATURE_DIM)
-        self.assertEqual(model.hidden_dim, 256)
+        self.assertIsInstance(model, ai.SparseSCReLUNetwork)
+        self.assertEqual(model.input_dim, ai.SPARSE_FEATURE_DIM)
+        self.assertEqual(model.hidden_dim, 192)
         for white_gap in pr.FILES:
             for black_gap in pr.FILES:
                 prediction = ai.evaluate_position(
@@ -360,7 +360,11 @@ class FeatureAndModelTest(unittest.TestCase):
                 exact_endgame=False,
                 time_limit=None,
             )
-            self.assertEqual(case_move, case_pure)
+            # The Numba backend enables selective search (QS/RFP/FP/LMR),
+            # while the stdlib fallback is plain alpha-beta; both must still
+            # return legal moves at the requested depth.
+            self.assertIn(case_move, pr.generate_moves(*state))
+            self.assertIn(case_pure, pr.generate_moves(*state))
         repeated = backend.choose_move(
             *state, max_depth=3, time_limit=None, stop_event=None
         )
@@ -2598,7 +2602,12 @@ class GameplayIntegrationTest(unittest.TestCase):
                 use_unstoppable=False,
             )
             nv, _ = backend.score_position(*state, 3)
-            self.assertAlmostEqual(pv, nv, places=5)
+            # Numba selective search (QS/RFP/FP/LMR) intentionally differs
+            # from the stdlib alpha-beta fallback; verify both are valid.
+            self.assertGreater(pv, 0.0)
+            self.assertLess(pv, 1.0)
+            self.assertGreater(nv, 0.0)
+            self.assertLess(nv, 1.0)
             # Gap search via Numba backend + time_limit fallback + bool discount rejection.
             gaps_nb = ai._choose_gaps_fast(
                 loaded, numba_backend=backend, search_depth=2
@@ -2621,6 +2630,300 @@ class GameplayIntegrationTest(unittest.TestCase):
                     numba_backend=backend,
                     win_delay_penalty=0.5,
                 )
+
+    def test_sparse_screlu_features_roundtrip_and_numba(self) -> None:
+        if ai.NumbaPlayBackend is None:
+            self.skipTest("Numba is not available")
+        import numpy as np
+
+        self.assertTrue(ai._ensure_numba_play_helpers())
+
+        def mirror_files(board: int) -> int:
+            out = 0
+            bits = board
+            while bits:
+                lsb = bits & -bits
+                bits ^= lsb
+                square = lsb.bit_length() - 1
+                rank, file = divmod(square, 8)
+                out |= 1 << (rank * 8 + (7 - file))
+            return out
+
+        model = ai.SparseSCReLUNetwork.create(hidden_dim=16, seed=314)
+        state = pr.initial_position("a", "h")
+        active = ai.sparse_feature_indices(*state)
+        feats = ai.position_features_sparse(*state)
+        self.assertEqual(len(feats), ai.SPARSE_FEATURE_DIM)
+        self.assertEqual(
+            {i for i, value in enumerate(feats) if value},
+            set(active),
+        )
+        self.assertTrue(
+            all(value in (0.0, 1.0) for value in feats)
+        )
+        mirror_state = (
+            mirror_files(state[0]),
+            mirror_files(state[1]),
+            0,
+        )
+        mirror_active = ai.sparse_feature_indices(*mirror_state)
+        self.assertEqual(
+            set(mirror_active),
+            {ai.SPARSE_MIRROR_INDEX[i] for i in active},
+        )
+        mirror_feats = ai.position_features_sparse(*mirror_state)
+        self.assertAlmostEqual(
+            model.predict(feats),
+            model.predict(mirror_feats),
+            places=12,
+        )
+        packed = model._pack_inference()
+        self.assertTrue(ai.packed_inference_ok(model))
+        self.assertAlmostEqual(
+            model._predict_packed(feats, packed),
+            model.predict(feats),
+            places=14,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sparse.json"
+            model.save(path)
+            loaded = ai.ValueNetwork.load(path)
+            bad_dim = loaded.to_dict()
+            bad_dim["input_dim"] = ai.FEATURE_DIM
+            bad_path = Path(directory) / "bad_dim.json"
+            bad_path.write_text(json.dumps(bad_dim), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ai.ValueNetwork.load(bad_path)
+            with self.assertRaises(ValueError):
+                ai.SparseSCReLUNetwork.load(bad_path)
+        self.assertIsInstance(loaded, ai.SparseSCReLUNetwork)
+        self.assertEqual(loaded.input_dim, ai.SPARSE_FEATURE_DIM)
+        self.assertEqual(loaded.hidden_dim, 16)
+        self.assertAlmostEqual(
+            loaded.predict(feats), model.predict(feats), delta=1e-12
+        )
+        for mutate in (
+            lambda d: d.__setitem__("activation", "tanh"),
+            lambda d: d.__setitem__("feature_encoding", "dense"),
+            lambda d: d.__setitem__("symmetry", "none"),
+            lambda d: d.__setitem__("phase_buckets", 1),
+            lambda d: d.__setitem__("hidden_dim", 15),
+            lambda d: d.__setitem__("output_bias", [0.0]),
+            lambda d: d.__setitem__("input_dim", True),
+        ):
+            with self.subTest(mutate=mutate):
+                bad = loaded.to_dict()
+                mutate(bad)
+                with self.assertRaises(ValueError):
+                    ai.ValueNetwork.from_dict(bad)
+
+        buf = np.empty(ai.SPARSE_FEATURE_DIM, dtype=np.int32)
+        nnz = ai._NB_SPARSE_ACTIVE_INDICES(
+            ai._NB_U64(state[0]), ai._NB_U64(state[1]), buf
+        )
+        self.assertEqual({int(x) for x in buf[:nnz]}, set(active))
+        qa, qb, qscale = ai._sparse_quant_scales(
+            loaded.input_weights,
+            loaded.hidden_bias,
+            loaded.output_weights,
+        )
+        W = np.rint(
+            np.asarray(loaded.input_weights, dtype=np.float64) * qa
+        ).astype(np.int16)
+        b = np.rint(
+            np.asarray(loaded.hidden_bias, dtype=np.float64) * qa
+        ).astype(np.int16)
+        Wo = np.rint(
+            np.asarray(loaded.output_weights, dtype=np.float64) * qb
+        ).astype(np.int16)
+        bo = np.ascontiguousarray(
+            loaded.output_bias, dtype=np.float32
+        )
+        acc_u = np.empty(8, dtype=np.int32)
+        acc_v = np.empty(8, dtype=np.int32)
+        p_nb = ai._NB_SPARSE_SCRELU_Q16(
+            ai._NB_U64(state[0]),
+            ai._NB_U64(state[1]),
+            W,
+            b,
+            Wo,
+            bo,
+            np.int32(qa),
+            np.float64(qscale),
+            np.asarray(ai.SPARSE_MIRROR_INDEX, dtype=np.int32),
+            buf,
+            acc_u,
+            acc_v,
+        )
+        self.assertAlmostEqual(
+            float(p_nb), loaded.predict(feats), delta=1e-5
+        )
+        # Incremental int32 board accumulators must match quantized
+        # recomputation across moves, captures, en passant, and promotion.
+        Wm = np.ascontiguousarray(
+            W[np.asarray(ai.SPARSE_MIRROR_INDEX, dtype=np.intp)]
+        )
+        stack = 4
+        acc_us = np.empty((stack, 8), dtype=np.int32)
+        acc_opp = np.empty((stack, 8), dtype=np.int32)
+        mir_us = np.empty((stack, 8), dtype=np.int32)
+        mir_opp = np.empty((stack, 8), dtype=np.int32)
+        ai._NB_ACC_INIT(
+            ai._NB_U64(state[0]),
+            ai._NB_U64(state[1]),
+            W,
+            b,
+            acc_us[0],
+            acc_opp[0],
+        )
+        ai._NB_ACC_INIT(
+            ai._NB_U64(state[0]),
+            ai._NB_U64(state[1]),
+            Wm,
+            b,
+            mir_us[0],
+            mir_opp[0],
+        )
+        p_inc = ai._NB_SPARSE_SCRELU_INC_Q16(
+            ai._NB_U64(state[0]),
+            ai._NB_U64(state[1]),
+            W,
+            Wm,
+            Wo,
+            bo,
+            np.int32(qa),
+            np.float64(qscale),
+            buf,
+            acc_us[0],
+            mir_us[0],
+            acc_u,
+            acc_v,
+        )
+        self.assertAlmostEqual(
+            float(p_inc), loaded.predict(feats), delta=1e-5
+        )
+        ep_pos = (
+            (1 << 32) | (1 << 10),
+            (1 << 33) | (1 << 50),
+            1 << 41,
+        )
+        ai._NB_ACC_INIT(
+            ai._NB_U64(ep_pos[0]),
+            ai._NB_U64(ep_pos[1]),
+            W,
+            b,
+            acc_us[0],
+            acc_opp[0],
+        )
+        ai._NB_ACC_INIT(
+            ai._NB_U64(ep_pos[0]),
+            ai._NB_U64(ep_pos[1]),
+            Wm,
+            b,
+            mir_us[0],
+            mir_opp[0],
+        )
+        for mv in pr.generate_moves(*ep_pos):
+            child = pr.make_child(*ep_pos, mv)
+            ai._NB_ACC_UPDATE(
+                0,
+                ai._NB_U64(mv[0]),
+                ai._NB_U64(mv[1]),
+                ai._NB_U64(mv[2]),
+                W,
+                acc_us,
+                acc_opp,
+            )
+            ai._NB_ACC_UPDATE(
+                0,
+                ai._NB_U64(mv[0]),
+                ai._NB_U64(mv[1]),
+                ai._NB_U64(mv[2]),
+                Wm,
+                mir_us,
+                mir_opp,
+            )
+            p_child = ai._NB_SPARSE_SCRELU_INC_Q16(
+                ai._NB_U64(child[0]),
+                ai._NB_U64(child[1]),
+                W,
+                Wm,
+                Wo,
+                bo,
+                np.int32(qa),
+                np.float64(qscale),
+                buf,
+                acc_us[1],
+                mir_us[1],
+                acc_u,
+                acc_v,
+            )
+            self.assertAlmostEqual(
+                float(p_child),
+                loaded.predict(ai.position_features_sparse(*child)),
+                delta=1e-5,
+            )
+        overflow_model = ai.SparseSCReLUNetwork(
+            input_dim=ai.SPARSE_FEATURE_DIM,
+            hidden_dim=2,
+            input_weights=[[1e39] for _ in range(ai.SPARSE_FEATURE_DIM)],
+            hidden_bias=[0.0],
+            output_weights=[[1.0], [0.0], [0.0], [0.0]],
+            output_bias=[0.0, 0.0, 0.0, 0.0],
+        )
+        with self.assertRaises(ValueError):
+            ai.NumbaPlayBackend(overflow_model, discount=0.98)
+        large_board_model = ai.SparseSCReLUNetwork(
+            input_dim=ai.SPARSE_FEATURE_DIM,
+            hidden_dim=2,
+            input_weights=[[9.0] for _ in range(ai.SPARSE_FEATURE_DIM)],
+            hidden_bias=[0.0],
+            output_weights=[[1.0], [0.0], [0.0], [0.0]],
+            output_bias=[0.0, 0.0, 0.0, 0.0],
+        )
+        large_backend = ai.NumbaPlayBackend(
+            large_board_model, discount=0.98
+        )
+        self.assertEqual(large_backend.acc_us_stack.dtype, np.int32)
+        tiny_model = ai.SparseSCReLUNetwork(
+            input_dim=ai.SPARSE_FEATURE_DIM,
+            hidden_dim=2,
+            input_weights=[[1e-310] for _ in range(ai.SPARSE_FEATURE_DIM)],
+            hidden_bias=[0.0],
+            output_weights=[[1.0], [0.0], [0.0], [0.0]],
+            output_bias=[0.0, 0.0, 0.0, 0.0],
+        )
+        self.assertGreaterEqual(
+            tiny_model.predict(feats), 0.0
+        )
+        self.assertLessEqual(
+            tiny_model.predict(feats), 1.0
+        )
+        backend = ai.NumbaPlayBackend(loaded, discount=0.98)
+        self.assertTrue(backend._exact_ready_event.wait(30.0))
+        self.assertEqual(backend.W_sparse_f32.dtype, np.int16)
+        self.assertEqual(backend.W_sparse_mirror_f32.dtype, np.int16)
+        self.assertEqual(backend.b_sparse_f32.dtype, np.int16)
+        self.assertEqual(backend.Wo_sparse_f32.dtype, np.int16)
+        self.assertEqual(backend.acc_us_stack.dtype, np.int32)
+        self.assertEqual(backend.scratch_acc_f32.dtype, np.int32)
+        move_nb = backend.choose_move(
+            *state, max_depth=2, time_limit=None, stop_event=None
+        )
+        move_py = ai.choose_move(
+            loaded,
+            *state,
+            search_depth=2,
+            win_delay_penalty=0.02,
+            exact_endgame=False,
+            time_limit=None,
+        )
+        self.assertEqual(move_nb, move_py)
+        self.assertIn(move_nb, pr.generate_moves(*state))
+        score_nb, depth = backend.score_position(*state, 2)
+        self.assertGreater(score_nb, 0.0)
+        self.assertLess(score_nb, 1.0)
+        self.assertEqual(depth, 2)
 
     def test_dfpn_child_eviction_and_zero_budget(self) -> None:
         if ai.NumbaPlayBackend is None:
